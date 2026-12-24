@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Мастер леса — схема насаждений</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" crossorigin="" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
   <header class="app-header">
@@ -64,6 +64,31 @@
               <option value="-1">Авто (по длинной стороне)</option>
             </select>
           </label>
+        </div>
+
+        <div class="row-direction-box">
+          <div id="row-dial" class="row-dial" title="Потяните стрелку, чтобы повернуть направление рядов">
+            <svg viewBox="0 0 100 100" width="96" height="96" aria-label="Направление рядов">
+              <circle cx="50" cy="50" r="46" fill="#f8fbf6" stroke="#cfdccc" stroke-width="1.5"/>
+              <g stroke="#b9cbb4" stroke-width="1">
+                <line x1="50" y1="4" x2="50" y2="12"/>
+                <line x1="50" y1="88" x2="50" y2="96"/>
+                <line x1="4" y1="50" x2="12" y2="50"/>
+                <line x1="88" y1="50" x2="96" y2="50"/>
+              </g>
+              <text x="50" y="17" text-anchor="middle" font-size="8" fill="#5f6f5f" font-family="Arial">С</text>
+              <g id="row-dial-arrow" transform="rotate(0 50 50)">
+                <line x1="50" y1="50" x2="50" y2="12" stroke="#2f7d32" stroke-width="4" stroke-linecap="round"/>
+                <polygon points="50,4 42,16 58,16" fill="#2f7d32"/>
+              </g>
+              <circle cx="50" cy="50" r="3.5" fill="#2f7d32"/>
+            </svg>
+          </div>
+          <div class="row-dial-info">
+            <div class="small">Направление рядов: <strong id="row-dial-label">Авто</strong></div>
+            <div class="muted small">Потяните стрелку мышкой или пальцем, чтобы повернуть ряды. 0° — север, отсчёт по часовой стрелке. Можно также выбрать сторону в списке выше.</div>
+            <button id="btn-row-dial-reset" type="button" class="btn btn-ghost btn-small">Сбросить на «Авто»</button>
+          </div>
         </div>
 
         <div class="coords-block">
@@ -179,10 +204,10 @@
       document.write('<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""><\/script>');
     }
   </script>
-  <script src="species.js?v=6"></script>
-  <script src="layout.js?v=6"></script>
-  <script src="map.js?v=6"></script>
-  <script src="scheme.js?v=6"></script>
-  <script src="app.js?v=6"></script>
+  <script src="species.js?v=7"></script>
+  <script src="layout.js?v=7"></script>
+  <script src="map.js?v=7"></script>
+  <script src="scheme.js?v=7"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>

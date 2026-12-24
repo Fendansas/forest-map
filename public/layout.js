@@ -351,6 +351,34 @@
     return Math.abs(Number(a.lat) - Number(b.lat)) < 1e-9 && Math.abs(Number(a.lng) - Number(b.lng)) < 1e-9;
   }
 
+  // Единичный вектор направления рядов в локальных метрах (x — восток, y — север).
+  // Если задан rowAngle (азимут в градусах, 0 — север, по часовой) — используем его,
+  // иначе сторону rowDirection или самую длинную сторону при rowDirection < 0.
+  function resolveRowDirection(poly, plot) {
+    const n = poly.length;
+    const rawAngle = plot ? plot.rowAngle : null;
+    if (rawAngle !== null && rawAngle !== undefined && rawAngle !== '' && Number.isFinite(Number(rawAngle))) {
+      const a = Number(rawAngle) * Math.PI / 180;
+      return { x: Math.sin(a), y: Math.cos(a) };
+    }
+    let sideIndex = Number(plot ? plot.rowDirection : -1);
+    if (!Number.isFinite(sideIndex) || sideIndex < 0) {
+      let bestLen = -1;
+      sideIndex = 0;
+      for (let i = 0; i < n; i++) {
+        const l = len(sub(poly[(i + 1) % n], poly[i]));
+        if (l > bestLen) { bestLen = l; sideIndex = i; }
+      }
+    }
+    sideIndex = Math.floor(sideIndex) % n;
+    const a = poly[sideIndex];
+    const b = poly[(sideIndex + 1) % n];
+    if (len(sub(b, a)) >= 1e-6) return norm(sub(b, a));
+    const a2 = poly[(sideIndex + 1) % n];
+    const b2 = poly[(sideIndex + 2) % n];
+    return norm(sub(b2, a2));
+  }
+
   function computePlanting(plot) {
     const rawCoords = Array.isArray(plot.coords) ? plot.coords : [];
     let coords = rawCoords.filter(p => p && isFiniteNum(p.lat) && isFiniteNum(p.lng));
@@ -384,26 +412,8 @@
       return { error: 'Площадь участка слишком мала или точки заданы некорректно.', trees: [], rowsCount: 0, drivesCount: 0, areaM2, treeCount: 0, speciesStats: [], species: [] };
     }
 
-    // Направление рядов: -1 (или не задано) — вдоль самой длинной стороны, иначе номер стороны
-    let sideIndex = Number(plot.rowDirection);
-    if (!Number.isFinite(sideIndex) || sideIndex < 0) {
-      let bestLen = -1;
-      sideIndex = 0;
-      for (let i = 0; i < n; i++) {
-        const l = len(sub(poly[(i + 1) % n], poly[i]));
-        if (l > bestLen) { bestLen = l; sideIndex = i; }
-      }
-    }
-    sideIndex = Math.floor(sideIndex) % n;
-
-    const a = poly[sideIndex];
-    const b = poly[(sideIndex + 1) % n];
-    let dir = norm(sub(b, a));
-    if (len(sub(b, a)) < 1e-6) {
-      const a2 = poly[(sideIndex + 1) % n];
-      const b2 = poly[(sideIndex + 2) % n];
-      dir = norm(sub(b2, a2));
-    }
+    // Направление рядов: свой угол (стрелка), выбранная сторона или авто (длинная сторона)
+    const dir = resolveRowDirection(poly, plot);
     const prp = perp(dir);
 
     let minP = Infinity, maxP = -Infinity;
@@ -557,6 +567,7 @@
     polygonAreaM2,
     computePlanting,
     normalizeSpeciesList,
+    resolveRowDirection,
     isSimplePolygon,
     formatAreaHa
   };

@@ -315,3 +315,16 @@ code { background: #f2f5f1; padding: 1px 4px; border-radius: 4px; font-size: 11p
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; resize: vertical;
 }
 .paste-panel .actions-row { margin-top: 8px; }
+
+/* Интерактивный выбор направления рядов (вращаемая стрелка) */
+.row-direction-box {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin: 4px 0 10px; padding: 10px; border: 1px solid #dfe8db; border-radius: 8px; background: #f8fbf6;
+}
+.row-dial {
+  width: 96px; height: 96px; flex: 0 0 auto; cursor: grab; touch-action: none;
+  user-select: none; -webkit-user-select: none;
+}
+.row-dial:active { cursor: grabbing; }
+.row-dial svg { display: block; width: 100%; height: 100%; }
+.row-dial-info { flex: 1 1 180px; display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }

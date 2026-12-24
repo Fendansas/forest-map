@@ -469,6 +469,7 @@
         { lat: null, lng: null }
       ],
       rowDirection: -1,
+      rowAngle: null,
       species: 'Сосна обыкновенная',
       height: 25,
       diameter: 24,
@@ -503,19 +504,71 @@
   }
 
   // ---------- Координаты контура ----------
+  function normalizeAngle(deg) {
+    let a = Number(deg);
+    if (!Number.isFinite(a)) return 0;
+    a = ((a % 360) + 360) % 360;
+    return a;
+  }
+
+  function hasRowAngle(plot) {
+    return !!(plot && plot.rowAngle !== null && plot.rowAngle !== undefined && plot.rowAngle !== '' && Number.isFinite(Number(plot.rowAngle)));
+  }
+
+  function updateRowDial(plot) {
+    const arrow = $('row-dial-arrow');
+    const label = $('row-dial-label');
+    if (!arrow || !label) return;
+    let deg = null;
+    let text = '—';
+    if (plot) {
+      if (hasRowAngle(plot)) {
+        deg = normalizeAngle(plot.rowAngle);
+        text = 'Свой угол: ' + Math.round(deg) + '°';
+      } else {
+        const coords = (Array.isArray(plot.coords) ? plot.coords : []).filter(c => isFiniteNum(c.lat) && isFiniteNum(c.lng));
+        if (coords.length >= 3 && window.Layout.isSimplePolygon(coords)) {
+          const origin = window.Layout.getOrigin(coords);
+          const poly = coords.map(c => window.Layout.toLocalMeters(c, origin));
+          const dir = window.Layout.resolveRowDirection(poly, plot);
+          deg = normalizeAngle(Math.atan2(dir.x, dir.y) * 180 / Math.PI);
+        }
+        if (Number.isFinite(Number(plot.rowDirection)) && Number(plot.rowDirection) >= 0) {
+          const n = coords.length >= 3 ? coords.length : 4;
+          const i = Math.floor(Number(plot.rowDirection)) % n;
+          text = 'Сторона ' + (i + 1) + '–' + ((i + 1) % n + 1) + (deg !== null ? ' · ' + Math.round(deg) + '°' : '');
+        } else {
+          text = 'Авто (длинная сторона)' + (deg !== null ? ' · ' + Math.round(deg) + '°' : '');
+        }
+      }
+    }
+    arrow.setAttribute('transform', 'rotate(' + (deg === null ? 0 : deg) + ' 50 50)');
+    label.textContent = text;
+  }
+
   function updateRowDirectionOptions(plot) {
     const sel = $('row-direction');
-    if (!sel) return;
+    if (!sel) { updateRowDial(plot); return; }
     const n = plot && Array.isArray(plot.coords) && plot.coords.length >= 3 ? plot.coords.length : 4;
     let current = plot ? Number(plot.rowDirection) : -1;
     if (!Number.isFinite(current) || current < 0 || current >= n) current = -1;
+    const angleMode = hasRowAngle(plot);
     let html = '<option value="-1">Авто (по длинной стороне)</option>';
     for (let i = 0; i < n; i++) {
       html += `<option value="${i}">Параллельно стороне ${i + 1}–${(i + 1) % n + 1}</option>`;
     }
+    if (angleMode) {
+      html += `<option value="__angle__">Свой угол (${Math.round(normalizeAngle(plot.rowAngle))}°)</option>`;
+    }
     sel.innerHTML = html;
-    sel.value = String(current);
-    if (plot) plot.rowDirection = current;
+    if (angleMode) {
+      sel.value = '__angle__';
+      if (plot) plot.rowDirection = -1;
+    } else {
+      sel.value = String(current);
+      if (plot) plot.rowDirection = current;
+    }
+    updateRowDial(plot);
   }
 
   function renderCoordsEditor(plot) {
@@ -712,8 +765,15 @@
   function readFormToPlot(plot) {
     if (!plot) return;
     plot.name = strVal('plot-name') || 'Без названия';
-    const rd = parseInt($('row-direction').value, 10);
-    plot.rowDirection = Number.isFinite(rd) ? rd : -1;
+    const rdRaw = $('row-direction').value;
+    if (rdRaw === '__angle__') {
+      if (!hasRowAngle(plot)) plot.rowAngle = 0;
+      plot.rowDirection = -1;
+    } else {
+      plot.rowAngle = null;
+      const rd = parseInt(rdRaw, 10);
+      plot.rowDirection = Number.isFinite(rd) ? rd : -1;
+    }
     readCoordsFromForm(plot);
     readSpeciesFromForm(plot);
     plot.spacingInRow = numVal('spacing-in-row');
@@ -1208,6 +1268,7 @@
     plot.name = p.name || plot.name;
     const rd = (p.rowDirection === null || p.rowDirection === undefined || p.rowDirection === '') ? NaN : Number(p.rowDirection);
     plot.rowDirection = Number.isFinite(rd) ? rd : -1;
+    plot.rowAngle = (p.rowAngle === null || p.rowAngle === undefined || p.rowAngle === '') ? null : (Number.isFinite(Number(p.rowAngle)) ? normalizeAngle(p.rowAngle) : null);
 
     let spList = [];
     if (Array.isArray(p.speciesList)) {
@@ -1283,6 +1344,65 @@
     return Number.isFinite(n) ? n : null;
   }
 
+  // ---------- Вращаемая стрелка направления рядов ----------
+  function setRowAngleFromPointer(dial, ev) {
+    const plot = getActivePlot();
+    if (!plot) return;
+    const rect = dial.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const dx = ev.clientX - cx;
+    const dy = ev.clientY - cy;
+    if (Math.hypot(dx, dy) < 2) return;
+    const deg = normalizeAngle(Math.atan2(dx, -dy) * 180 / Math.PI);
+    plot.rowAngle = Math.round(deg);
+    plot.rowDirection = -1;
+    updateRowDirectionOptions(plot);
+    saveState();
+  }
+
+  function initRowDial() {
+    const dial = $('row-dial');
+    if (!dial) return;
+    let dragging = false;
+    dial.addEventListener('pointerdown', function (e) {
+      if (!getActivePlot()) {
+        showStatus('Сначала добавьте участок.', 'warn');
+        return;
+      }
+      dragging = true;
+      try { dial.setPointerCapture(e.pointerId); } catch (err) {}
+      setRowAngleFromPointer(dial, e);
+      e.preventDefault();
+    });
+    dial.addEventListener('pointermove', function (e) {
+      if (!dragging) return;
+      setRowAngleFromPointer(dial, e);
+      e.preventDefault();
+    });
+    const endDrag = function (e) {
+      if (!dragging) return;
+      dragging = false;
+      try { dial.releasePointerCapture(e.pointerId); } catch (err) {}
+      refreshScheme();
+      showStatus('Направление рядов задано стрелкой. Нажмите «Рассчитать и нарисовать».', 'ok');
+    };
+    dial.addEventListener('pointerup', endDrag);
+    dial.addEventListener('pointercancel', endDrag);
+  }
+
+  function resetRowAngle() {
+    const plot = getActivePlot();
+    if (!plot) return;
+    plot.rowAngle = null;
+    plot.rowDirection = -1;
+    updateRowDirectionOptions(plot);
+    saveState();
+    refreshScheme();
+    showStatus('Направление рядов: авто (по длинной стороне).', 'ok');
+  }
+
   // ---------- Привязка событий ----------
   function addListener(id, event, handler) {
     const el = $(id);
@@ -1305,6 +1425,8 @@
     addListener('btn-apply-paste', 'click', applyPastedCoords);
     addListener('btn-cancel-paste', 'click', () => { const panel = $('paste-coords-panel'); if (panel) panel.hidden = true; });
     addListener('coords-list', 'change', onCoordsListChange);
+    addListener('btn-row-dial-reset', 'click', resetRowAngle);
+    initRowDial();
     addListener('coords-list', 'click', onCoordsListClick);
     addListener('btn-clear-coords', 'click', clearCoords);
     addListener('btn-export', 'click', exportJSON);
@@ -1346,6 +1468,11 @@
       if (!el) return;
       el.addEventListener('change', () => {
         collectFormAndSave();
+        if (id === 'row-direction') {
+          const p = getActivePlot();
+          updateRowDirectionOptions(p);
+          refreshScheme();
+        }
         // при изменении координат обновим контур на карте
         if (id.startsWith('p') || id === 'plot-name') refreshMap();
       });

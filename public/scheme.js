@@ -125,46 +125,28 @@
       ? `<text x="${W/2}" y="${H - 18}" text-anchor="middle" font-size="10" font-family="Arial" fill="#777">На схеме показана часть деревьев (каждое ${drawStep}-е) для скорости; общее количество: ${layout.treeCount}</text>`
       : '';
 
-    // Направление рядов (стрелка)
+    // Направление рядов (стрелка) — с учётом стороны/авто или своего угла (стрелки-циркуля)
     let dirArrow = '';
     if (polySvg.length >= 3) {
       const nPts = polySvg.length;
-      let sideIndex = Number(plot.rowDirection);
-      if (!Number.isFinite(sideIndex) || sideIndex < 0) {
-        // авто — вдоль самой длинной стороны
-        let bestLen = -1;
-        sideIndex = 0;
-        for (let i = 0; i < nPts; i++) {
-          const a0 = polySvg[i];
-          const b0 = polySvg[(i + 1) % nPts];
-          const l = Math.hypot(b0.x - a0.x, b0.y - a0.y);
-          if (l > bestLen) { bestLen = l; sideIndex = i; }
-        }
-      } else {
-        sideIndex = Math.floor(sideIndex) % nPts;
-      }
-      const a = polySvg[sideIndex];
-      const b = polySvg[(sideIndex + 1) % nPts];
-      const mx = (a.x + b.x) / 2;
-      const my = (a.y + b.y) / 2;
-      const vx = b.x - a.x;
-      const vy = b.y - a.y;
-      const vl = Math.sqrt(vx * vx + vy * vy) || 1;
-      const ux = vx / vl;
-      const uy = vy / vl;
-      const centroid = { x: polySvg.reduce((sum, p) => sum + p.x, 0) / nPts, y: polySvg.reduce((sum, p) => sum + p.y, 0) / nPts };
-      let nx = -uy, ny = ux;
-      const toCenter = { x: centroid.x - mx, y: centroid.y - my };
-      if (nx * toCenter.x + ny * toCenter.y < 0) { nx = -nx; ny = -ny; }
-      const base = { x: mx + nx * Math.max(8, widthM * 0.06), y: my + ny * Math.max(8, widthM * 0.06) };
-      const Lm = Math.max(15, Math.min(widthM * 0.18, 50));
+      const dirLocal = window.Layout.resolveRowDirection(poly, plot); // x — восток, y — север
+      const ux = dirLocal.x;
+      const uy = -dirLocal.y; // в SVG ось Y направлена вниз
+      const centroid = {
+        x: polySvg.reduce((sum, p) => sum + p.x, 0) / nPts,
+        y: polySvg.reduce((sum, p) => sum + p.y, 0) / nPts
+      };
+      const base = { x: centroid.x, y: centroid.y };
+      const Lm = Math.max(22, Math.min(Math.max(widthM, heightM) * 0.16, 55));
       const p1 = { x: base.x - ux * Lm * 0.5, y: base.y - uy * Lm * 0.5 };
       const p2 = { x: base.x + ux * Lm * 0.5, y: base.y + uy * Lm * 0.5 };
+      const labelX = X(base.x) - uy * 18;
+      const labelY = Y(base.y) + ux * 18 - 8;
       dirArrow = `
         <g>
-          <line x1="${X(p1.x)}" y1="${Y(p1.y)}" x2="${X(p2.x)}" y2="${Y(p2.y)}" stroke="#8a5a00" stroke-width="2"/>
-          <polygon points="${arrowHead(X(p2.x),Y(p2.y),ux,uy,8)}" fill="#8a5a00"/>
-          <text x="${X(base.x)}" y="${Y(base.y) - 8}" font-size="11" fill="#8a5a00" text-anchor="middle" font-family="Arial">направление рядов</text>
+          <line x1="${X(p1.x)}" y1="${Y(p1.y)}" x2="${X(p2.x)}" y2="${Y(p2.y)}" stroke="#8a5a00" stroke-width="2.4"/>
+          <polygon points="${arrowHead(X(p2.x),Y(p2.y),ux,uy,9)}" fill="#8a5a00"/>
+          <text x="${labelX}" y="${labelY}" font-size="11" font-family="Arial" font-weight="700" fill="#8a5a00" text-anchor="middle" stroke="#fcfefd" stroke-width="3" paint-order="stroke">направление рядов</text>
         </g>`;
     }
 
