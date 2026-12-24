@@ -75,9 +75,9 @@
     const rawSpeciesList = Array.isArray(plot.speciesList) ? plot.speciesList : [];
     const defaultSpecies = (speciesStats[0] && speciesStats[0].species) || (layout.species && layout.species[0] && layout.species[0].species) || plot.species || '—';
 
-    const compSource = rawSpeciesList && rawSpeciesList.length
-      ? rawSpeciesList
-      : speciesStats.map(s => ({ species: s.species, share: s.share }));
+    const compSource = speciesStats.length
+      ? speciesStats.map(s => ({ species: s.species, share: Number(s.count) || 0 }))
+      : (rawSpeciesList.length ? rawSpeciesList : []);
     const comp = window.Species.composition(compSource);
 
     function speciesMeta(name) {

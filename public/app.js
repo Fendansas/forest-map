@@ -93,7 +93,10 @@
         <input type="number" step="0.1" min="0" class="sp-diameter"${numAttr(sp.diameter)} placeholder="24">
       </label>
       <label class="field sp-share"><span>Доля, %</span>
-        <input type="number" step="1" min="0" class="sp-share"${numAttr(sp.share)} placeholder="100">
+        <input type="number" step="1" min="0" class="sp-share"${numAttr(sp.share)} placeholder="—">
+      </label>
+      <label class="field sp-count"><span>Кол-во, шт.</span>
+        <input type="number" step="1" min="0" class="sp-count"${numAttr(sp.count)} placeholder="—">
       </label>
       <button type="button" class="btn btn-ghost btn-small sp-remove" title="Убрать породу">✕</button>
     </div>`;
@@ -128,7 +131,8 @@
         species: name,
         height: readNumInput(row.querySelector('input.sp-height')),
         diameter: readNumInput(row.querySelector('input.sp-diameter')),
-        share: readNumInput(row.querySelector('input.sp-share'))
+        share: readNumInput(row.querySelector('input.sp-share')),
+        count: readNumInput(row.querySelector('input.sp-count'))
       });
     });
     if (list.length) {
@@ -144,24 +148,48 @@
     if (!el) return;
     if (!plot) { el.innerHTML = ''; el.className = 'species-summary muted small'; return; }
     const list = Array.isArray(plot.speciesList) ? plot.speciesList : [];
-    const valid = list.filter(s => s && String(s.species || '').trim() && Number(s.share) > 0);
-    const total = valid.reduce((sum, s) => sum + Number(s.share), 0);
+    const valid = list.filter(s => s && String(s.species || '').trim() && (Number(s.share) > 0 || Number(s.count) > 0));
     if (!valid.length) {
       el.className = 'species-summary small warn';
-      el.textContent = 'Укажите долю больше 0 хотя бы для одной породы.';
+      el.textContent = 'Укажите для каждой породы долю в % или количество в шт.';
       return;
     }
-    const comp = window.Species.composition(valid);
+
+    const countList = valid.filter(s => Number(s.count) > 0);
+    const shareList = valid.filter(s => !(Number(s.count) > 0) && Number(s.share) > 0);
+    const shareSum = shareList.reduce((sum, s) => sum + Number(s.share), 0);
+
     const chips = valid.map(s => {
-      const pct = Math.round((Number(s.share) / total * 100) * 10) / 10;
       const color = window.Species.colorFor(s.species);
-      return `<span class="chip"><span class="dot-sp" style="background:${color}"></span>${escapeHtml(s.species)} — ${pct}%</span>`;
+      if (Number(s.count) > 0) {
+        return `<span class="chip"><span class="dot-sp" style="background:${color}"></span>` +
+          `${escapeHtml(s.species)} — ${Math.round(Number(s.count))} шт.</span>`;
+      }
+      const pct = shareSum > 0 ? Math.round((Number(s.share) / shareSum * 100) * 10) / 10 : 0;
+      return `<span class="chip"><span class="dot-sp" style="background:${color}"></span>` +
+        `${escapeHtml(s.species)} — ${pct}%</span>`;
     }).join('');
-    const warn = Math.abs(total - 100) > 0.01
-      ? `<div style="color:#8a5a00">Сумма долей: ${Math.round(total * 10) / 10}% — при расчёте доли будут пересчитаны пропорционально.</div>`
-      : '';
+
+    let formula = '';
+    if (countList.length && !shareList.length) {
+      formula = window.Species.composition(valid.map(s => ({ species: s.species, share: Number(s.count) }))).formula;
+    } else if (shareList.length && !countList.length) {
+      formula = window.Species.composition(valid).formula;
+    }
+
+    let warn = '';
+    if (shareList.length && Math.abs(shareSum - 100) > 0.01) {
+      warn = `<div style="color:#8a5a00">Сумма долей пород с долей: ${Math.round(shareSum * 10) / 10}% — при расчёте они будут пересчитаны пропорционально` +
+        (countList.length ? ' на оставшиеся места (после пород с количеством)' : '') + '.</div>';
+    } else if (countList.length && !shareList.length) {
+      warn = '<div class="muted">Количества точные: если сумма меньше вместимости участка, оставшиеся места останутся пустыми.</div>';
+    } else if (countList.length && shareList.length) {
+      warn = '<div class="muted">Породы с количеством сажаются точно, породы с долей делят оставшиеся места.</div>';
+    }
+
     el.className = 'species-summary muted small';
-    el.innerHTML = `<div>Состав: <strong>${escapeHtml(comp.formula)}</strong></div><div>${chips}</div>${warn}`;
+    el.innerHTML = (formula ? `<div>Состав: <strong>${escapeHtml(formula)}</strong></div>` : '') +
+      `<div>${chips}</div>${warn}`;
   }
 
   function onSpeciesListChanged() {
@@ -172,6 +200,30 @@
     saveState();
     renderPlotsList();
     renderSchemeSelect();
+  }
+
+  function syncSpeciesShareCount(row, changedClass) {
+    const shareEl = row.querySelector('input.sp-share');
+    const countEl = row.querySelector('input.sp-count');
+    if (!shareEl || !countEl) return;
+    if (changedClass === 'sp-share' && shareEl.value.trim() !== '') {
+      countEl.value = '';
+    } else if (changedClass === 'sp-count' && countEl.value.trim() !== '') {
+      shareEl.value = '';
+    }
+  }
+
+  function onSpeciesListInput(e) {
+    const row = e.target.closest('.species-row');
+    if (!row) return;
+    if (e.target.classList.contains('sp-share') || e.target.classList.contains('sp-count')) {
+      syncSpeciesShareCount(row, e.target.classList.contains('sp-share') ? 'sp-share' : 'sp-count');
+      const plot = getActivePlot();
+      if (plot) {
+        readSpeciesFromForm(plot);
+        updateSpeciesSummary(plot);
+      }
+    }
   }
 
   function onSpeciesListChange(e) {
@@ -185,6 +237,9 @@
       } else {
         custom.hidden = true;
       }
+    }
+    if (e.target.classList.contains('sp-share') || e.target.classList.contains('sp-count')) {
+      syncSpeciesShareCount(row, e.target.classList.contains('sp-share') ? 'sp-share' : 'sp-count');
     }
     onSpeciesListChanged();
   }
@@ -225,7 +280,8 @@
       species: next ? next.name : '',
       height: next ? (first.height ?? plot.height ?? null) : null,
       diameter: next ? (first.diameter ?? plot.diameter ?? null) : null,
-      share: plot.speciesList.length ? 10 : 100
+      share: plot.speciesList.length ? 10 : 100,
+      count: null
     });
     renderSpeciesEditor(plot);
     readSpeciesFromForm(plot);
@@ -416,7 +472,7 @@
       height: 25,
       diameter: 24,
       speciesList: [
-        { species: 'Сосна обыкновенная', height: 25, diameter: 24, share: 100 }
+        { species: 'Сосна обыкновенная', height: 25, diameter: 24, share: 100, count: null }
       ],
       speciesStats: [],
       spacingInRow: 1.0,
@@ -545,15 +601,16 @@
         ? p.speciesStats
         : [{ species: p.species || '—', share: 100, count: p.treeCount }];
       const list = Array.isArray(p.speciesList) ? p.speciesList : [];
-      const comp = window.Species.composition(list.length ? list : stats);
+      const comp = window.Species.composition(stats.map(s => ({ species: s.species, share: Number(s.count) || 0 })));
       const plotCell = `<td rowspan="${stats.length}"><strong>${escapeHtml(p.name || '')}</strong>` +
         `<div class="muted small">${comp.formula ? escapeHtml(comp.formula) + ' · ' : ''}всего ${p.treeCount} дер.</div></td>`;
       stats.forEach((st, idx) => {
         const meta = list.find(s => String(s.species || '').toLowerCase() === String(st.species || '').toLowerCase()) || {};
         const pct = Math.round(Number(st.share || 0) * 10) / 10;
+        const shareText = Number(meta.count) > 0 ? Math.round(Number(meta.count)) + ' шт.' : pct + '%';
         rowsHtml.push(`<tr>
           ${idx === 0 ? plotCell : ''}
-          <td>${escapeHtml(st.species || '—')}<div class="muted small">${pct}%</div></td>
+          <td>${escapeHtml(st.species || '—')}<div class="muted small">${shareText}</div></td>
           <td>${fmt(meta.height)}</td>
           <td>${fmt(meta.diameter)}</td>
           <td>${fmt(p.spacingInRow)}</td>
@@ -761,9 +818,15 @@
       saveState();
       return;
     }
-    const badShare = spList.findIndex(s => !(Number(s && s.share) > 0));
-    if (badShare >= 0) {
-      showStatus('У породы «' + spList[badShare].species + '» укажите долю больше 0 (или удалите её).', 'err');
+    const bothFilled = spList.findIndex(s => Number(s && s.share) > 0 && Number(s && s.count) > 0);
+    if (bothFilled >= 0) {
+      showStatus('У породы «' + spList[bothFilled].species + '» заполнены и доля, и количество — оставьте только одно.', 'err');
+      saveState();
+      return;
+    }
+    const noAmount = spList.findIndex(s => !(Number(s && s.share) > 0) && !(Number(s && s.count) > 0));
+    if (noAmount >= 0) {
+      showStatus('У породы «' + spList[noAmount].species + '» укажите долю в % или количество в шт.', 'err');
       saveState();
       return;
     }
@@ -784,7 +847,7 @@
       plot.drivesCount = result.drivesCount;
       plot.areaM2 = result.areaM2;
       plot.speciesStats = result.speciesStats || [];
-      const comp = window.Species.composition(plot.speciesList);
+      const comp = window.Species.composition(plot.speciesStats.map(s => ({ species: s.species, share: Number(s.count) || 0 })));
       showStatus(
         'Готово: ' + plot.treeCount + ' деревьев, рядов — ' + plot.rowsCount +
         ', площадь — ' + (plot.areaM2 / 10000).toFixed(4) + ' га' +
@@ -932,15 +995,17 @@
         species: String((s && s.species) || '').trim(),
         height: toNumOrNull(s && s.height),
         diameter: toNumOrNull(s && s.diameter),
-        share: toNumOrNull(s && s.share)
-      })).filter(s => s.species || s.height !== null || s.diameter !== null || s.share !== null);
+        share: toNumOrNull(s && s.share),
+        count: toNumOrNull(s && s.count)
+      })).filter(s => s.species || s.height !== null || s.diameter !== null || s.share !== null || s.count !== null);
     }
     if (!spList.length) {
       spList = [{
         species: String(p.species || '').trim() || 'Сосна обыкновенная',
         height: toNumOrNull(p.height),
         diameter: toNumOrNull(p.diameter),
-        share: 100
+        share: 100,
+        count: null
       }];
     }
     spList.forEach(s => { if (!s.species) s.species = 'Порода не указана'; });
@@ -1003,6 +1068,7 @@
     $('btn-add-plot').addEventListener('click', addPlot);
     $('btn-add-species').addEventListener('click', addSpeciesRow);
     $('species-list').addEventListener('change', onSpeciesListChange);
+    $('species-list').addEventListener('input', onSpeciesListInput);
     $('species-list').addEventListener('click', onSpeciesListClick);
     $('btn-delete-plot').addEventListener('click', deleteActivePlot);
     $('btn-calc').addEventListener('click', calculateAndDraw);

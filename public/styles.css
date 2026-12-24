@@ -259,7 +259,7 @@ code { background: #f2f5f1; padding: 1px 4px; border-radius: 4px; font-size: 11p
 .species-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .species-row {
   display: grid;
-  grid-template-columns: minmax(140px, 1.7fr) minmax(70px, .8fr) minmax(70px, .8fr) minmax(64px, .7fr) auto;
+  grid-template-columns: minmax(135px, 1.7fr) minmax(62px, .75fr) minmax(62px, .75fr) minmax(58px, .65fr) minmax(72px, .8fr) auto;
   gap: 8px;
   align-items: end;
   padding: 8px;

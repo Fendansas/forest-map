@@ -111,18 +111,20 @@
     return segments;
   }
 
-  // Список пород участка с нормализованными долями (в сумме 100%)
+  // Список пород участка: у каждой породы задана либо доля (share), либо количество (count)
   function normalizeSpeciesList(plot) {
     const raw = plot && Array.isArray(plot.speciesList) ? plot.speciesList : [];
     let list = raw.map(s => ({
       species: String((s && s.species) || '').trim() || 'Порода не указана',
-      share: Number(s && s.share)
-    })).filter(s => Number.isFinite(s.share) && s.share > 0);
+      share: Number(s && s.share) > 0 ? Number(s.share) : null,
+      count: Number(s && s.count) > 0 ? Math.max(0, Math.round(Number(s.count))) : null
+    })).filter(s => s.share !== null || s.count !== null || String((s && s.species) || '').trim());
 
     if (!list.length) {
       list = [{
         species: String((plot && plot.species) || '').trim() || 'Порода не указана',
-        share: 100
+        share: 100,
+        count: null
       }];
     }
 
@@ -132,15 +134,59 @@
     for (const item of list) {
       const key = item.species.toLowerCase();
       if (byKey.has(key)) {
-        byKey.get(key).share += item.share;
+        const m = byKey.get(key);
+        if (item.count !== null) {
+          m.count = (m.count || 0) + item.count;
+          m.share = null;
+        } else if (m.count === null && item.share !== null) {
+          m.share = (m.share || 0) + item.share;
+        }
       } else {
-        const copy = { species: item.species, share: item.share };
+        const copy = { species: item.species, share: item.share, count: item.count };
         byKey.set(key, copy);
         merged.push(copy);
       }
     }
-    const total = merged.reduce((sum, s) => sum + s.share, 0) || 1;
-    return merged.map(s => ({ species: s.species, share: s.share / total * 100 }));
+    merged.forEach(s => { if (s.count !== null) s.share = null; });
+    return merged;
+  }
+
+  // Сколько деревьев каждой породы посадить: количества точные, доли делят оставшиеся места.
+  // Если заданы только количества и они меньше вместимости — лишние места остаются пустыми.
+  function allocateSpeciesCounts(speciesList, totalPoints) {
+    const counts = speciesList.map(() => 0);
+    let explicitSum = 0;
+    const shareIdx = [];
+    speciesList.forEach((sp, i) => {
+      if (sp.count !== null && Number(sp.count) > 0) {
+        counts[i] = Math.round(Number(sp.count));
+        explicitSum += counts[i];
+      } else if (sp.share !== null && Number(sp.share) > 0) {
+        shareIdx.push(i);
+      }
+    });
+
+    if (explicitSum > totalPoints) {
+      return {
+        error: 'Сумма количеств (' + explicitSum + ' шт.) больше, чем мест на участке (' + totalPoints + ' шт.). Уменьшите количество или шаг посадки.',
+        counts, empty: 0
+      };
+    }
+
+    const remaining = totalPoints - explicitSum;
+    if (shareIdx.length) {
+      if (remaining <= 0) {
+        return {
+          error: 'Заданное количество уже занимает все места на участке — для пород с долей не осталось места.',
+          counts, empty: 0
+        };
+      }
+      const alloc = apportion(shareIdx.map(i => Number(speciesList[i].share)), remaining);
+      shareIdx.forEach((idx, k) => { counts[idx] = alloc[k]; });
+      return { counts, empty: 0, error: null };
+    }
+
+    return { counts, empty: remaining, error: null };
   }
 
   // Распределение total мест пропорционально весам (метод наибольших остатков)
@@ -159,16 +205,15 @@
     return counts;
   }
 
-  // Равномерно-смешанное размещение пород по точкам посадки:
-  // доли пород выдерживаются по количеству, внутри рядов деревья чередуются,
+  // Равномерно-смешанное размещение по точкам посадки:
+  // количества категорий выдерживаются точно, внутри рядов они чередуются,
   // а рисунок смещается от ряда к ряду, чтобы вкрапления не выстраивались в столбцы.
-  function assignSpecies(points, speciesList) {
+  // labels: названия пород (или null для пустых мест), totalCounts: сколько мест каждой категории.
+  function assignSpecies(points, labels, totalCounts) {
     const n = points.length;
     if (!n) return [];
-    const m = speciesList.length;
-    const totalCounts = apportion(speciesList.map(s => s.share), n);
+    const m = labels.length;
 
-    // Группируем точки по рядам (points идут последовательно по рядам)
     const rows = [];
     for (let i = 0; i < n; i++) {
       if (!rows.length || rows[rows.length - 1].row !== points[i].row) {
@@ -186,7 +231,6 @@
       const rowLen = rowIndices.length;
       if (!rowLen) continue;
 
-      // Сколько деревьев каждой породы приходится на этот ряд
       const exact = remaining.map(c => c * rowLen / remainingPoints);
       const rowCounts = exact.map(v => Math.floor(v));
       let left = rowLen - rowCounts.reduce((a, b) => a + b, 0);
@@ -197,7 +241,6 @@
         rowCounts[fracOrder[k].i]++;
       }
 
-      // Страховка: не превысить оставшиеся лимиты пород
       for (let i = 0; i < m; i++) {
         if (rowCounts[i] > remaining[i]) {
           let excess = rowCounts[i] - remaining[i];
@@ -213,7 +256,6 @@
         }
       }
 
-      // Равномерно чередуем породы внутри ряда
       const totalsInRow = rowCounts.slice();
       const toPlace = rowCounts.slice();
       const placed = new Array(m).fill(0);
@@ -238,11 +280,10 @@
         remaining[best]--;
       }
 
-      // Сдвиг рисунка по ряду от ряда к ряду
       const shift = rowLen > 1 ? (r * 3) % rowLen : 0;
       for (let pos = 0; pos < rowLen; pos++) {
         const s = seq[(pos + shift) % rowLen];
-        result[rowIndices[pos]] = speciesList[s].species;
+        result[rowIndices[pos]] = labels[s];
       }
       remainingPoints -= rowLen;
     }
@@ -345,18 +386,48 @@
     }
 
     const speciesList = normalizeSpeciesList(plot);
-    const assignedSpecies = assignSpecies(points, speciesList);
-    const trees = points.map((p, i) => ({
-      lat: p.lat,
-      lng: p.lng,
-      row: p.row,
-      species: assignedSpecies[i] || speciesList[0].species
-    }));
+    const allocation = allocateSpeciesCounts(speciesList, points.length);
+    if (allocation.error) {
+      return {
+        error: allocation.error,
+        trees: [],
+        rowsCount: 0,
+        drivesCount: 0,
+        areaM2,
+        treeCount: 0,
+        species: speciesList,
+        speciesStats: [],
+        origin,
+        dir,
+        prp,
+        bounds: { minP, maxP, minT, maxT }
+      };
+    }
 
+    const labels = speciesList.map(s => s.species);
+    const targetCounts = allocation.counts.slice();
+    if (allocation.empty > 0) {
+      labels.push(null);
+      targetCounts.push(allocation.empty);
+    }
+    const assigned = assignSpecies(points, labels, targetCounts);
+
+    const trees = [];
     const counts = new Map();
     for (const sp of speciesList) counts.set(sp.species, 0);
-    for (const t of trees) counts.set(t.species, (counts.get(t.species) || 0) + 1);
-    const speciesStats = speciesList.map(sp => ({ species: sp.species, share: sp.share, count: counts.get(sp.species) || 0 }));
+    for (let i = 0; i < points.length; i++) {
+      const spName = assigned[i];
+      if (spName === null || spName === undefined) continue;
+      const p = points[i];
+      trees.push({ lat: p.lat, lng: p.lng, row: p.row, species: spName });
+      counts.set(spName, (counts.get(spName) || 0) + 1);
+    }
+    const totalPlanted = trees.length;
+    const speciesStats = speciesList.map(sp => ({
+      species: sp.species,
+      share: totalPlanted > 0 ? Math.round((counts.get(sp.species) || 0) / totalPlanted * 1000) / 10 : 0,
+      count: counts.get(sp.species) || 0
+    }));
 
     return {
       trees,
