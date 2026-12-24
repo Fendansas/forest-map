@@ -179,12 +179,13 @@
           const step = plot.trees.length > limit ? Math.ceil(plot.trees.length / limit) : 1;
           for (let i = 0; i < plot.trees.length; i += step) {
             const t = plot.trees[i];
+            const treeColor = (window.Species && t.species) ? window.Species.colorFor(t.species) : '#7fc46a';
             L.circleMarker([t.lat, t.lng], {
               radius: 2,
-              color: '#3f7a2a',
+              color: treeColor,
               weight: 0.5,
-              fillColor: '#7fc46a',
-              fillOpacity: 0.9,
+              fillColor: treeColor,
+              fillOpacity: 0.85,
               interactive: false
             }).addTo(treesLayer);
           }

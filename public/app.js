@@ -51,6 +51,191 @@
     return state.plots.find(p => p.id === state.activePlotId) || null;
   }
 
+  const DEFAULT_SPECIES = 'Сосна обыкновенная';
+
+  function readNumInput(el) {
+    if (!el) return null;
+    const v = String(el.value).trim();
+    if (v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function speciesOptionsHtml(selected) {
+    const list = (window.Species && window.Species.LIST) || [];
+    const known = list.some(item => item.name === selected);
+    const isCustom = !!selected && selected !== '__other__' && !known;
+    let html = list.map(item =>
+      `<option value="${escapeHtml(item.name)}"${item.name === selected ? ' selected' : ''}>${escapeHtml(item.name)}</option>`
+    ).join('');
+    const otherSelected = selected === '__other__' || isCustom || !selected;
+    html += `<option value="__other__"${otherSelected ? ' selected' : ''}>Другая…</option>`;
+    return html;
+  }
+
+  function speciesRowHtml(sp, index) {
+    const list = (window.Species && window.Species.LIST) || [];
+    const name = String(sp.species || '');
+    const known = list.some(item => item.name === name);
+    const isCustom = !!name && !known;
+    const selVal = isCustom ? '__other__' : (name || (index === 0 ? DEFAULT_SPECIES : '__other__'));
+    const customHidden = (isCustom || selVal === '__other__') ? '' : ' hidden';
+    const numAttr = (v) => (v === null || v === undefined || v === '') ? '' : ' value="' + escapeHtml(String(v)) + '"';
+    return `<div class="species-row" data-index="${index}">
+      <label class="field sp-name"><span>Порода</span>
+        <select class="sp-species">${speciesOptionsHtml(selVal)}</select>
+        <input type="text" class="sp-species-custom" placeholder="Название породы" value="${escapeHtml(isCustom ? name : '')}"${customHidden}>
+      </label>
+      <label class="field sp-height"><span>Высота, м</span>
+        <input type="number" step="0.1" min="0" class="sp-height"${numAttr(sp.height)} placeholder="25">
+      </label>
+      <label class="field sp-diameter"><span>Диаметр, см</span>
+        <input type="number" step="0.1" min="0" class="sp-diameter"${numAttr(sp.diameter)} placeholder="24">
+      </label>
+      <label class="field sp-share"><span>Доля, %</span>
+        <input type="number" step="1" min="0" class="sp-share"${numAttr(sp.share)} placeholder="100">
+      </label>
+      <button type="button" class="btn btn-ghost btn-small sp-remove" title="Убрать породу">✕</button>
+    </div>`;
+  }
+
+  function renderSpeciesEditor(plot) {
+    const container = $('species-list');
+    if (!container) return;
+    if (!plot) {
+      container.innerHTML = '<div class="muted small">Сначала выберите участок.</div>';
+      updateSpeciesSummary(null);
+      return;
+    }
+    const list = (Array.isArray(plot.speciesList) && plot.speciesList.length)
+      ? plot.speciesList
+      : [{ species: plot.species || DEFAULT_SPECIES, height: plot.height, diameter: plot.diameter, share: 100 }];
+    container.innerHTML = list.map((sp, i) => speciesRowHtml(sp, i)).join('');
+    updateSpeciesSummary(plot);
+  }
+
+  function readSpeciesFromForm(plot) {
+    if (!plot) return;
+    const rows = document.querySelectorAll('#species-list .species-row');
+    if (!rows.length) return;
+    const list = [];
+    rows.forEach(row => {
+      const sel = row.querySelector('select.sp-species');
+      const custom = row.querySelector('input.sp-species-custom');
+      let name = sel.value === '__other__' ? custom.value.trim() : sel.value;
+      if (!name) name = sel.value === '__other__' ? 'Другая порода' : DEFAULT_SPECIES;
+      list.push({
+        species: name,
+        height: readNumInput(row.querySelector('input.sp-height')),
+        diameter: readNumInput(row.querySelector('input.sp-diameter')),
+        share: readNumInput(row.querySelector('input.sp-share'))
+      });
+    });
+    if (list.length) {
+      plot.speciesList = list;
+      plot.species = list[0].species;
+      plot.height = list[0].height;
+      plot.diameter = list[0].diameter;
+    }
+  }
+
+  function updateSpeciesSummary(plot) {
+    const el = $('species-summary');
+    if (!el) return;
+    if (!plot) { el.innerHTML = ''; el.className = 'species-summary muted small'; return; }
+    const list = Array.isArray(plot.speciesList) ? plot.speciesList : [];
+    const valid = list.filter(s => s && String(s.species || '').trim() && Number(s.share) > 0);
+    const total = valid.reduce((sum, s) => sum + Number(s.share), 0);
+    if (!valid.length) {
+      el.className = 'species-summary small warn';
+      el.textContent = 'Укажите долю больше 0 хотя бы для одной породы.';
+      return;
+    }
+    const comp = window.Species.composition(valid);
+    const chips = valid.map(s => {
+      const pct = Math.round((Number(s.share) / total * 100) * 10) / 10;
+      const color = window.Species.colorFor(s.species);
+      return `<span class="chip"><span class="dot-sp" style="background:${color}"></span>${escapeHtml(s.species)} — ${pct}%</span>`;
+    }).join('');
+    const warn = Math.abs(total - 100) > 0.01
+      ? `<div style="color:#8a5a00">Сумма долей: ${Math.round(total * 10) / 10}% — при расчёте доли будут пересчитаны пропорционально.</div>`
+      : '';
+    el.className = 'species-summary muted small';
+    el.innerHTML = `<div>Состав: <strong>${escapeHtml(comp.formula)}</strong></div><div>${chips}</div>${warn}`;
+  }
+
+  function onSpeciesListChanged() {
+    const plot = getActivePlot();
+    if (!plot) return;
+    readSpeciesFromForm(plot);
+    updateSpeciesSummary(plot);
+    saveState();
+    renderPlotsList();
+    renderSchemeSelect();
+  }
+
+  function onSpeciesListChange(e) {
+    const row = e.target.closest('.species-row');
+    if (!row) return;
+    if (e.target.classList.contains('sp-species')) {
+      const custom = row.querySelector('input.sp-species-custom');
+      if (e.target.value === '__other__') {
+        custom.hidden = false;
+        custom.focus();
+      } else {
+        custom.hidden = true;
+      }
+    }
+    onSpeciesListChanged();
+  }
+
+  function onSpeciesListClick(e) {
+    const plot = getActivePlot();
+    if (!plot) return;
+    const removeBtn = e.target.closest('.sp-remove');
+    if (!removeBtn) return;
+    const rowEl = removeBtn.closest('.species-row');
+    const index = Number(rowEl && rowEl.getAttribute('data-index'));
+    readSpeciesFromForm(plot);
+    const list = plot.speciesList || [];
+    if (list.length <= 1) {
+      showStatus('На участке должна остаться хотя бы одна порода.', 'warn');
+      return;
+    }
+    list.splice(index, 1);
+    plot.speciesList = list;
+    renderSpeciesEditor(plot);
+    saveState();
+    renderPlotsList();
+    renderSchemeSelect();
+  }
+
+  function addSpeciesRow() {
+    const plot = getActivePlot();
+    if (!plot) {
+      showStatus('Сначала добавьте участок.', 'warn');
+      return;
+    }
+    readSpeciesFromForm(plot);
+    if (!Array.isArray(plot.speciesList)) plot.speciesList = [];
+    const used = new Set(plot.speciesList.map(s => String(s.species || '').toLowerCase()));
+    const next = ((window.Species && window.Species.LIST) || []).find(item => !used.has(item.name.toLowerCase()));
+    const first = plot.speciesList[0] || {};
+    plot.speciesList.push({
+      species: next ? next.name : '',
+      height: next ? (first.height ?? plot.height ?? null) : null,
+      diameter: next ? (first.diameter ?? plot.diameter ?? null) : null,
+      share: plot.speciesList.length ? 10 : 100
+    });
+    renderSpeciesEditor(plot);
+    readSpeciesFromForm(plot);
+    updateSpeciesSummary(plot);
+    saveState();
+    renderPlotsList();
+    renderSchemeSelect();
+    showStatus('Порода добавлена. Задайте её долю, высоту и диаметр.', 'ok');
+  }
+
   let initialSyncDone = false;
   let localChangedDuringSync = false;
   let remoteTimer = null;
@@ -226,6 +411,10 @@
       species: 'Сосна обыкновенная',
       height: 25,
       diameter: 24,
+      speciesList: [
+        { species: 'Сосна обыкновенная', height: 25, diameter: 24, share: 100 }
+      ],
+      speciesStats: [],
       spacingInRow: 1.0,
       spacingBetweenRows: 2.0,
       driveWidth: 4.0,
@@ -263,9 +452,7 @@
       { lat: numVal('p3lat'), lng: numVal('p3lng') },
       { lat: numVal('p4lat'), lng: numVal('p4lng') }
     ];
-    plot.species = strVal('species');
-    plot.height = numVal('height');
-    plot.diameter = numVal('diameter');
+    readSpeciesFromForm(plot);
     plot.spacingInRow = numVal('spacing-in-row');
     plot.spacingBetweenRows = numVal('spacing-between-rows');
     plot.driveWidth = numVal('drive-width');
@@ -277,9 +464,7 @@
       setVal('plot-name', '');
       setVal('row-direction', '0');
       ['p1lat','p1lng','p2lat','p2lng','p3lat','p3lng','p4lat','p4lng'].forEach(id => setVal(id, ''));
-      setVal('species', '');
-      setVal('height', '');
-      setVal('diameter', '');
+      renderSpeciesEditor(null);
       setVal('spacing-in-row', '');
       setVal('spacing-between-rows', '');
       setVal('drive-width', '');
@@ -294,9 +479,7 @@
     setVal('p2lat', c[1] && c[1].lat); setVal('p2lng', c[1] && c[1].lng);
     setVal('p3lat', c[2] && c[2].lat); setVal('p3lng', c[2] && c[2].lng);
     setVal('p4lat', c[3] && c[3].lat); setVal('p4lng', c[3] && c[3].lng);
-    setVal('species', plot.species);
-    setVal('height', plot.height);
-    setVal('diameter', plot.diameter);
+    renderSpeciesEditor(plot);
     setVal('spacing-in-row', plot.spacingInRow);
     setVal('spacing-between-rows', plot.spacingBetweenRows);
     setVal('drive-width', plot.driveWidth);
@@ -308,6 +491,7 @@
     const plot = getActivePlot();
     if (!plot) return;
     readFormToPlot(plot);
+    updateSpeciesSummary(plot);
     saveState();
     renderPlotsList();
     renderSchemeSelect();
@@ -343,26 +527,39 @@
 
   function renderSummary() {
     const body = $('summary-body');
-    const rows = state.plots.filter(p => isFiniteNum(p.treeCount) && p.treeCount > 0);
-    if (rows.length === 0) {
+    const plots = state.plots.filter(p => isFiniteNum(p.treeCount) && p.treeCount > 0);
+    if (plots.length === 0) {
       body.innerHTML = '<tr><td colspan="8" class="muted">Пока нет рассчитанных участков</td></tr>';
       return;
     }
-    body.innerHTML = rows.map(p => {
+    const rowsHtml = [];
+    plots.forEach(p => {
       const drive = (Number(p.driveWidth) > 0 && Number(p.driveEvery) > 0)
         ? `${p.driveWidth} м / ${p.driveEvery} ряд.`
         : '—';
-      return `<tr>
-        <td>${escapeHtml(p.name || '')}</td>
-        <td>${escapeHtml(p.species || '—')}</td>
-        <td>${fmt(p.height)}</td>
-        <td>${fmt(p.diameter)}</td>
-        <td>${fmt(p.spacingInRow)}</td>
-        <td>${fmt(p.spacingBetweenRows)}</td>
-        <td>${escapeHtml(drive)}</td>
-        <td><strong>${p.treeCount}</strong></td>
-      </tr>`;
-    }).join('');
+      const stats = (Array.isArray(p.speciesStats) && p.speciesStats.length)
+        ? p.speciesStats
+        : [{ species: p.species || '—', share: 100, count: p.treeCount }];
+      const list = Array.isArray(p.speciesList) ? p.speciesList : [];
+      const comp = window.Species.composition(list.length ? list : stats);
+      const plotCell = `<td rowspan="${stats.length}"><strong>${escapeHtml(p.name || '')}</strong>` +
+        `<div class="muted small">${comp.formula ? escapeHtml(comp.formula) + ' · ' : ''}всего ${p.treeCount} дер.</div></td>`;
+      stats.forEach((st, idx) => {
+        const meta = list.find(s => String(s.species || '').toLowerCase() === String(st.species || '').toLowerCase()) || {};
+        const pct = Math.round(Number(st.share || 0) * 10) / 10;
+        rowsHtml.push(`<tr>
+          ${idx === 0 ? plotCell : ''}
+          <td>${escapeHtml(st.species || '—')}<div class="muted small">${pct}%</div></td>
+          <td>${fmt(meta.height)}</td>
+          <td>${fmt(meta.diameter)}</td>
+          <td>${fmt(p.spacingInRow)}</td>
+          <td>${fmt(p.spacingBetweenRows)}</td>
+          <td>${escapeHtml(drive)}</td>
+          <td><strong>${st.count ?? 0}</strong></td>
+        </tr>`);
+      });
+    });
+    body.innerHTML = rowsHtml.join('');
   }
 
   function fmt(v) {
@@ -396,17 +593,28 @@
   }
 
   function renderResults(plot) {
+    const bd = $('res-species');
     if (!plot || !isFiniteNum(plot.areaM2) || plot.areaM2 <= 0) {
       $('res-area').textContent = '—';
       $('res-trees').textContent = '—';
       $('res-rows').textContent = '—';
       $('res-drives').textContent = '—';
+      if (bd) bd.innerHTML = '';
       return;
     }
     $('res-area').textContent = (plot.areaM2 / 10000).toFixed(4) + ' га';
     $('res-trees').textContent = String(plot.treeCount ?? '—');
     $('res-rows').textContent = String(plot.rowsCount ?? '—');
     $('res-drives').textContent = String(plot.drivesCount ?? '—');
+    if (bd) {
+      const stats = Array.isArray(plot.speciesStats) ? plot.speciesStats : [];
+      bd.innerHTML = stats.map(st => {
+        const color = window.Species.colorFor(st.species);
+        const pct = Math.round(Number(st.share || 0) * 10) / 10;
+        return `<span class="chip"><span class="dot-sp" style="background:${color}"></span>` +
+          `${escapeHtml(st.species)} — <strong>${st.count}</strong> дер. (${pct}%)</span>`;
+      }).join('');
+    }
   }
 
   function refreshMap() {
@@ -421,6 +629,7 @@
         plot.treeCount = 0;
         plot.rowsCount = 0;
         plot.drivesCount = 0;
+        plot.speciesStats = [];
         plot.areaM2 = window.Layout.polygonAreaM2(plot.coords.filter(c => isFiniteNum(c.lat) && isFiniteNum(c.lng)));
 
         if (state.activePlotId === plotId) {
@@ -536,6 +745,25 @@
       return;
     }
 
+    const spList = Array.isArray(plot.speciesList) ? plot.speciesList : [];
+    if (!spList.length) {
+      showStatus('Добавьте хотя бы одну породу.', 'err');
+      saveState();
+      return;
+    }
+    const emptyName = spList.findIndex(s => !String((s && s.species) || '').trim());
+    if (emptyName >= 0) {
+      showStatus('Укажите название породы для всех строк (или удалите лишнюю).', 'err');
+      saveState();
+      return;
+    }
+    const badShare = spList.findIndex(s => !(Number(s && s.share) > 0));
+    if (badShare >= 0) {
+      showStatus('У породы «' + spList[badShare].species + '» укажите долю больше 0 (или удалите её).', 'err');
+      saveState();
+      return;
+    }
+
     const result = window.Layout.computePlanting(plot);
     if (result.error) {
       showStatus(result.error, 'err');
@@ -543,6 +771,7 @@
       plot.treeCount = 0;
       plot.rowsCount = 0;
       plot.drivesCount = 0;
+      plot.speciesStats = [];
       plot.areaM2 = result.areaM2 || window.Layout.polygonAreaM2(plot.coords);
     } else {
       plot.trees = result.trees;
@@ -550,9 +779,12 @@
       plot.rowsCount = result.rowsCount;
       plot.drivesCount = result.drivesCount;
       plot.areaM2 = result.areaM2;
+      plot.speciesStats = result.speciesStats || [];
+      const comp = window.Species.composition(plot.speciesList);
       showStatus(
         'Готово: ' + plot.treeCount + ' деревьев, рядов — ' + plot.rowsCount +
-        ', площадь — ' + (plot.areaM2 / 10000).toFixed(4) + ' га.',
+        ', площадь — ' + (plot.areaM2 / 10000).toFixed(4) + ' га' +
+        (comp.formula ? ', состав — ' + comp.formula + ' (' + comp.text + ')' : '') + '.',
         'ok'
       );
     }
@@ -617,7 +849,7 @@
       { lat: null, lng: null }, { lat: null, lng: null }
     ];
     plot.trees = [];
-    plot.treeCount = 0; plot.rowsCount = 0; plot.drivesCount = 0; plot.areaM2 = 0;
+    plot.treeCount = 0; plot.rowsCount = 0; plot.drivesCount = 0; plot.areaM2 = 0; plot.speciesStats = [];
     window.MapView.clearPick();
     fillFormFromPlot(plot);
     saveState();
@@ -689,9 +921,30 @@
     plot.id = p.id || plot.id;
     plot.name = p.name || plot.name;
     plot.rowDirection = Number.isFinite(Number(p.rowDirection)) ? Number(p.rowDirection) : 0;
-    plot.species = p.species || '';
-    plot.height = toNumOrNull(p.height);
-    plot.diameter = toNumOrNull(p.diameter);
+
+    let spList = [];
+    if (Array.isArray(p.speciesList)) {
+      spList = p.speciesList.map(s => ({
+        species: String((s && s.species) || '').trim(),
+        height: toNumOrNull(s && s.height),
+        diameter: toNumOrNull(s && s.diameter),
+        share: toNumOrNull(s && s.share)
+      })).filter(s => s.species || s.height !== null || s.diameter !== null || s.share !== null);
+    }
+    if (!spList.length) {
+      spList = [{
+        species: String(p.species || '').trim() || 'Сосна обыкновенная',
+        height: toNumOrNull(p.height),
+        diameter: toNumOrNull(p.diameter),
+        share: 100
+      }];
+    }
+    spList.forEach(s => { if (!s.species) s.species = 'Порода не указана'; });
+    plot.speciesList = spList;
+    plot.species = spList[0].species;
+    plot.height = spList[0].height;
+    plot.diameter = spList[0].diameter;
+
     plot.spacingInRow = toNumOrNull(p.spacingInRow);
     plot.spacingBetweenRows = toNumOrNull(p.spacingBetweenRows);
     plot.driveWidth = toNumOrNull(p.driveWidth);
@@ -700,7 +953,32 @@
     plot.rowsCount = toNumOrNull(p.rowsCount) || 0;
     plot.drivesCount = toNumOrNull(p.drivesCount) || 0;
     plot.areaM2 = toNumOrNull(p.areaM2) || 0;
-    plot.trees = Array.isArray(p.trees) ? p.trees.filter(t => isFiniteNum(Number(t.lat)) && isFiniteNum(Number(t.lng))).map(t => ({ lat: Number(t.lat), lng: Number(t.lng), row: t.row })) : [];
+    plot.trees = Array.isArray(p.trees)
+      ? p.trees.filter(t => isFiniteNum(Number(t.lat)) && isFiniteNum(Number(t.lng))).map(t => ({
+          lat: Number(t.lat),
+          lng: Number(t.lng),
+          row: t.row,
+          species: t.species || spList[0].species
+        }))
+      : [];
+    if (Array.isArray(p.speciesStats)) {
+      plot.speciesStats = p.speciesStats.map(st => ({
+        species: String((st && st.species) || ''),
+        share: toNumOrNull(st && st.share) || 0,
+        count: toNumOrNull(st && st.count) || 0
+      }));
+    } else if (plot.trees.length) {
+      const counts = new Map();
+      plot.trees.forEach(t => counts.set(t.species, (counts.get(t.species) || 0) + 1));
+      const total = plot.trees.length || 1;
+      plot.speciesStats = spList.map(s => ({
+        species: s.species,
+        share: Math.round((counts.get(s.species) || 0) / total * 1000) / 10,
+        count: counts.get(s.species) || 0
+      }));
+    } else {
+      plot.speciesStats = [];
+    }
     if (Array.isArray(p.coords) && p.coords.length === 4) {
       plot.coords = p.coords.map(c => ({
         lat: toNumOrNull(c.lat),
@@ -719,6 +997,9 @@
   // ---------- Привязка событий ----------
   function bindEvents() {
     $('btn-add-plot').addEventListener('click', addPlot);
+    $('btn-add-species').addEventListener('click', addSpeciesRow);
+    $('species-list').addEventListener('change', onSpeciesListChange);
+    $('species-list').addEventListener('click', onSpeciesListClick);
     $('btn-delete-plot').addEventListener('click', deleteActivePlot);
     $('btn-calc').addEventListener('click', calculateAndDraw);
     $('btn-pick-coords').addEventListener('click', startPickCoords);
@@ -755,7 +1036,7 @@
     // Автосохранение при изменении полей
     const inputs = [
       'plot-name','row-direction','p1lat','p1lng','p2lat','p2lng','p3lat','p3lng','p4lat','p4lng',
-      'species','height','diameter','spacing-in-row','spacing-between-rows','drive-width','drive-every'
+      'spacing-in-row','spacing-between-rows','drive-width','drive-every'
     ];
     inputs.forEach(id => {
       const el = $(id);

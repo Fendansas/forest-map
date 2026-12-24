@@ -16,23 +16,29 @@
     const layout = window.Layout.computePlanting(plot);
     const origin = window.Layout.getOrigin(coords);
     const poly = coords.map(p => window.Layout.toLocalMeters(p, origin));
-    // Преобразуем в систему SVG: x вправо, y вниз (инвертируем y)
     const polySvg = poly.map(p => ({ x: p.x, y: -p.y }));
     const treesSvg = (layout.trees || []).map(t => {
       const m = window.Layout.toLocalMeters({ lat: t.lat, lng: t.lng }, origin);
-      return { x: m.x, y: -m.y, row: t.row };
+      return { x: m.x, y: -m.y, row: t.row, species: t.species };
     });
 
-    // Границы
-    const allPts = polySvg.concat(treesSvg.length ? treesSvg : []);
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const p of allPts) {
+    for (const p of polySvg) {
       if (p.x < minX) minX = p.x;
       if (p.x > maxX) maxX = p.x;
       if (p.y < minY) minY = p.y;
       if (p.y > maxY) maxY = p.y;
     }
     if (!isFinite(minX)) { container.innerHTML = '<div class="scheme-empty">Нет данных для схемы.</div>'; return; }
+
+    if (treesSvg.length) {
+      for (const t of treesSvg) {
+        if (t.x < minX) minX = t.x;
+        if (t.x > maxX) maxX = t.x;
+        if (t.y < minY) minY = t.y;
+        if (t.y > maxY) maxY = t.y;
+      }
+    }
 
     const pad = Math.max(20, Math.max(maxX - minX, maxY - minY) * 0.12);
     minX -= pad; maxX += pad; minY -= pad; maxY += pad;
@@ -43,7 +49,7 @@
     const maxH = 760;
     const scale = Math.min(maxW / widthM, maxH / heightM, 8);
     const W = Math.max(600, Math.round(widthM * scale));
-    const H = Math.max(360, Math.round(heightM * scale));
+    const H = Math.max(380, Math.round(heightM * scale));
     const margin = 70;
     const innerW = W - margin * 2;
     const innerH = H - margin * 2;
@@ -59,17 +65,36 @@
     const areaM2 = layout.areaM2 || window.Layout.polygonAreaM2(coords);
     const ha = areaM2 / 10000;
     const plotName = escapeHtml(plot.name || 'Участок');
-    const species = escapeHtml(plot.species || '—');
-    const height = fmtNum(plot.height);
-    const diameter = fmtNum(plot.diameter);
     const spacingInRow = fmtNum(plot.spacingInRow);
     const spacingRows = fmtNum(plot.spacingBetweenRows);
     const driveText = (Number(plot.driveWidth) > 0 && Number(plot.driveEvery) > 0)
       ? fmtNum(plot.driveWidth) + ' м через каждые ' + fmtNum(plot.driveEvery) + ' ряд.'
       : 'нет';
 
-    // Цвет/символ по породе (простая эвристика)
-    const speciesStyle = getSpeciesStyle(plot.species || '');
+    const speciesStats = Array.isArray(layout.speciesStats) ? layout.speciesStats : [];
+    const rawSpeciesList = Array.isArray(plot.speciesList) ? plot.speciesList : [];
+    const defaultSpecies = (speciesStats[0] && speciesStats[0].species) || (layout.species && layout.species[0] && layout.species[0].species) || plot.species || '—';
+
+    const compSource = rawSpeciesList && rawSpeciesList.length
+      ? rawSpeciesList
+      : speciesStats.map(s => ({ species: s.species, share: s.share }));
+    const comp = window.Species.composition(compSource);
+
+    function speciesMeta(name) {
+      const n = String(name || '').toLowerCase();
+      const found = rawSpeciesList.find(s => String(s.species || '').toLowerCase() === n);
+      return {
+        height: found ? found.height : plot.height,
+        diameter: found ? found.diameter : plot.diameter
+      };
+    }
+
+    const styleCache = new Map();
+    function styleFor(name) {
+      const key = name || '';
+      if (!styleCache.has(key)) styleCache.set(key, getSpeciesStyle(key));
+      return styleCache.get(key);
+    }
 
     // Сетка координат (лёгкая)
     let grid = '';
@@ -83,10 +108,9 @@
       grid += `<line x1="${X(minX)}" y1="${Y(gy)}" x2="${X(maxX)}" y2="${Y(gy)}" stroke="#eef3ea" stroke-width="1"/>`;
     }
 
-    // Полигон
     const polyPoints = polySvg.map(p => X(p.x) + ',' + Y(p.y)).join(' ');
 
-    // Деревья
+    // Деревья разных пород
     let treesMarkup = '';
     const r = Math.max(2.2, Math.min(5, s * 0.35));
     const maxDraw = 5000;
@@ -95,7 +119,7 @@
       const t = treesSvg[i];
       const cx = X(t.x);
       const cy = Y(t.y);
-      treesMarkup += speciesStyle.symbol(cx, cy, r);
+      treesMarkup += styleFor(t.species || defaultSpecies).symbol(cx, cy, r);
     }
     const sampledNote = drawStep > 1
       ? `<text x="${W/2}" y="${H - 18}" text-anchor="middle" font-size="10" font-family="Arial" fill="#777">На схеме показана часть деревьев (каждое ${drawStep}-е) для скорости; общее количество: ${layout.treeCount}</text>`
@@ -114,9 +138,7 @@
       const vl = Math.sqrt(vx * vx + vy * vy) || 1;
       const ux = vx / vl;
       const uy = vy / vl;
-      // стрелка чуть внутрь от стороны
-      const centroid = { x: polySvg.reduce((s,p)=>s+p.x,0)/4, y: polySvg.reduce((s,p)=>s+p.y,0)/4 };
-      // нормаль, направленная внутрь
+      const centroid = { x: polySvg.reduce((sum, p) => sum + p.x, 0) / 4, y: polySvg.reduce((sum, p) => sum + p.y, 0) / 4 };
       let nx = -uy, ny = ux;
       const toCenter = { x: centroid.x - mx, y: centroid.y - my };
       if (nx * toCenter.x + ny * toCenter.y < 0) { nx = -nx; ny = -ny; }
@@ -137,7 +159,7 @@
     polySvg.forEach((p, i) => {
       vertexLabels += `<g>
         <circle cx="${X(p.x)}" cy="${Y(p.y)}" r="3.5" fill="#fff" stroke="#2f6b2f" stroke-width="1.5"/>
-        <text x="${X(p.x) + 6}" y="${Y(p.y) - 6}" font-size="11" fill="#2f6b2f" font-family="Arial" font-weight="700">${i+1}</text>
+        <text x="${X(p.x) + 6}" y="${Y(p.y) - 6}" font-size="11" fill="#2f6b2f" font-family="Arial" font-weight="700">${i + 1}</text>
       </g>`;
     });
 
@@ -160,34 +182,55 @@
     const scaleBar = `
       <g>
         <line x1="${scaleX}" y1="${scaleY}" x2="${scaleX + scaleBarPx}" y2="${scaleY}" stroke="#333" stroke-width="1.5"/>
-        <line x1="${scaleX}" y1="${scaleY-5}" x2="${scaleX}" y2="${scaleY+5}" stroke="#333" stroke-width="1.5"/>
-        <line x1="${scaleX + scaleBarPx}" y1="${scaleY-5}" x2="${scaleX + scaleBarPx}" y2="${scaleY+5}" stroke="#333" stroke-width="1.5"/>
-        <text x="${scaleX + scaleBarPx/2}" y="${scaleY - 7}" text-anchor="middle" font-size="11" font-family="Arial" fill="#333">${formatMeters(scaleBarM)}</text>
-        <text x="${scaleX + scaleBarPx/2}" y="${scaleY + 18}" text-anchor="middle" font-size="10" font-family="Arial" fill="#666">масштаб</text>
+        <line x1="${scaleX}" y1="${scaleY - 5}" x2="${scaleX}" y2="${scaleY + 5}" stroke="#333" stroke-width="1.5"/>
+        <line x1="${scaleX + scaleBarPx}" y1="${scaleY - 5}" x2="${scaleX + scaleBarPx}" y2="${scaleY + 5}" stroke="#333" stroke-width="1.5"/>
+        <text x="${scaleX + scaleBarPx / 2}" y="${scaleY - 7}" text-anchor="middle" font-size="11" font-family="Arial" fill="#333">${formatMeters(scaleBarM)}</text>
+        <text x="${scaleX + scaleBarPx / 2}" y="${scaleY + 18}" text-anchor="middle" font-size="10" font-family="Arial" fill="#666">масштаб</text>
       </g>`;
 
-    // Легенда
-    const legendX = margin;
-    const legendY = margin - 52;
+    // Заголовок и состав
+    const compLine = comp.text
+      ? `<text x="${W / 2}" y="57" text-anchor="middle" font-size="11" font-family="Arial" fill="#4a5f4a">Состав: ${escapeHtml(comp.formula)} — ${escapeHtml(comp.text)}</text>`
+      : '';
     const legend = `
       <g>
-        <text x="${W/2}" y="24" text-anchor="middle" font-size="18" font-family="Arial" font-weight="700" fill="#1f3f22">Схема насаждений — ${plotName}</text>
-        <text x="${W/2}" y="42" text-anchor="middle" font-size="12" font-family="Arial" fill="#556655">Площадь: ${ha.toFixed(4)} га (${Math.round(areaM2).toLocaleString('ru-RU')} м²) | Деревьев: ${layout.treeCount} | Рядов: ${layout.rowsCount} | Проездов: ${layout.drivesCount}</text>
+        <text x="${W / 2}" y="23" text-anchor="middle" font-size="18" font-family="Arial" font-weight="700" fill="#1f3f22">Схема насаждений — ${plotName}</text>
+        <text x="${W / 2}" y="41" text-anchor="middle" font-size="12" font-family="Arial" fill="#556655">Площадь: ${ha.toFixed(4)} га (${Math.round(areaM2).toLocaleString('ru-RU')} м²) | Деревьев: ${layout.treeCount} | Рядов: ${layout.rowsCount} | Проездов: ${layout.drivesCount}</text>
+        ${compLine}
       </g>`;
 
-    const infoX = W - margin - 260;
-    const infoY = H - margin - 95;
+    // Условные обозначения / данные
+    const infoW = 350;
+    const spLineH = 19;
+    const tailLines = 3;
+    const infoH = 28 + speciesStats.length * spLineH + 8 + tailLines * 17 + 10;
+    const infoX = W - margin - infoW;
+    const infoY = Math.max(margin + 26, H - margin - infoH);
+    let infoContent = `<text x="${infoX + 10}" y="${infoY + 18}" font-size="12" font-family="Arial" font-weight="700" fill="#234a28">Породы и условные обозначения</text>`;
+    let yy = infoY + 38;
+    speciesStats.forEach(stat => {
+      const st = styleFor(stat.species);
+      const meta = speciesMeta(stat.species);
+      infoContent += st.symbol(infoX + 19, yy - 3, 4);
+      const pct = Math.round(stat.share * 10) / 10;
+      const label = `${stat.species}: ${stat.count} дер. (${pct}%)` +
+        (meta.height !== null && meta.height !== undefined ? `, H=${fmtNum(meta.height)} м` : '') +
+        (meta.diameter !== null && meta.diameter !== undefined ? `, D=${fmtNum(meta.diameter)} см` : '');
+      infoContent += `<text x="${infoX + 32}" y="${yy}" font-size="10.5" font-family="Arial" fill="#333">${escapeHtml(label)}</text>`;
+      yy += spLineH;
+    });
+    yy += 6;
+    infoContent += `<line x1="${infoX + 10}" y1="${yy - 4}" x2="${infoX + 26}" y2="${yy - 4}" stroke="#2f6b2f" stroke-width="2"/>`;
+    infoContent += `<text x="${infoX + 32}" y="${yy}" font-size="10.5" font-family="Arial" fill="#333">граница участка</text>`;
+    yy += 17;
+    infoContent += `<text x="${infoX + 10}" y="${yy}" font-size="10.5" font-family="Arial" fill="#444">Шаг: ${spacingInRow} м (в ряду), ${spacingRows} м (между рядами)</text>`;
+    yy += 17;
+    infoContent += `<text x="${infoX + 10}" y="${yy}" font-size="10.5" font-family="Arial" fill="#444">Проезд: ${escapeHtml(driveText)}</text>`;
+
     const infoBox = `
       <g>
-        <rect x="${infoX}" y="${infoY}" width="260" height="112" rx="4" fill="#fbfdf9" stroke="#cfdccc"/>
-        <text x="${infoX + 10}" y="${infoY + 18}" font-size="12" font-family="Arial" font-weight="700" fill="#234a28">Условные обозначения / данные</text>
-        ${speciesStyle.symbol(infoX + 18, infoY + 35, 4)}
-        <text x="${infoX + 30}" y="${infoY + 39}" font-size="11" font-family="Arial" fill="#333">${species} (дерево)</text>
-        <line x1="${infoX+10}" y1="${infoY+54}" x2="${infoX+26}" y2="${infoY+54}" stroke="#2f6b2f" stroke-width="2"/>
-        <text x="${infoX + 30}" y="${infoY + 58}" font-size="11" font-family="Arial" fill="#333">граница участка</text>
-        <text x="${infoX + 10}" y="${infoY + 75}" font-size="10.5" font-family="Arial" fill="#444">H=${height} м, D=${diameter} см</text>
-        <text x="${infoX + 10}" y="${infoY + 90}" font-size="10.5" font-family="Arial" fill="#444">Шаг: ${spacingInRow} м (в ряду), ${spacingRows} м (между рядами)</text>
-        <text x="${infoX + 10}" y="${infoY + 105}" font-size="10.5" font-family="Arial" fill="#444">Проезд: ${escapeHtml(driveText)}</text>
+        <rect x="${infoX}" y="${infoY}" width="${infoW}" height="${infoH}" rx="4" fill="#fbfdf9" stroke="#cfdccc"/>
+        ${infoContent}
       </g>`;
 
     const svg = `
@@ -198,7 +241,7 @@
           </style>
         </defs>
         <rect x="0" y="0" width="${W}" height="${H}" fill="#fcfefd"/>
-        <rect x="20" y="50" width="${W-40}" height="${H-70}" fill="none" stroke="#dbe6d8" stroke-width="1"/>
+        <rect x="20" y="66" width="${W - 40}" height="${H - 86}" fill="none" stroke="#dbe6d8" stroke-width="1"/>
         ${grid}
         <polygon points="${polyPoints}" fill="#edf6e8" fill-opacity="0.8" stroke="#2f6b2f" stroke-width="2.2"/>
         ${treesMarkup}
@@ -215,33 +258,31 @@
   }
 
   function getSpeciesStyle(name) {
-    const n = (name || '').toLowerCase();
-    // хвойные
-    if (n.includes('сосн') || n.includes('ел') || n.includes('пихт') || n.includes('листвен') || n.includes('можж')) {
+    const speciesInfo = window.Species ? window.Species.info(name) : { color: '#3f7a2a', conifer: false };
+    const color = speciesInfo.color;
+    if (speciesInfo.conifer) {
       return {
         symbol: (x, y, r) => {
-          const s = r * 1.6;
+          const sz = r * 1.6;
           return `<g>
-            <line x1="${x}" y1="${y - s}" x2="${x}" y2="${y + s}" stroke="#2f6b2f" stroke-width="0.8"/>
-            <line x1="${x - s}" y1="${y}" x2="${x + s}" y2="${y}" stroke="#2f6b2f" stroke-width="0.8"/>
-            <line x1="${x - s*0.7}" y1="${y - s*0.7}" x2="${x + s*0.7}" y2="${y + s*0.7}" stroke="#2f6b2f" stroke-width="0.6"/>
-            <line x1="${x + s*0.7}" y1="${y - s*0.7}" x2="${x - s*0.7}" y2="${y + s*0.7}" stroke="#2f6b2f" stroke-width="0.6"/>
-            <circle cx="${x}" cy="${y}" r="${r*0.5}" fill="#5a9a4a" fill-opacity="0.35" stroke="none"/>
+            <line x1="${x}" y1="${y - sz}" x2="${x}" y2="${y + sz}" stroke="${color}" stroke-width="0.9"/>
+            <line x1="${x - sz}" y1="${y}" x2="${x + sz}" y2="${y}" stroke="${color}" stroke-width="0.9"/>
+            <line x1="${x - sz * 0.7}" y1="${y - sz * 0.7}" x2="${x + sz * 0.7}" y2="${y + sz * 0.7}" stroke="${color}" stroke-width="0.6"/>
+            <line x1="${x + sz * 0.7}" y1="${y - sz * 0.7}" x2="${x - sz * 0.7}" y2="${y + sz * 0.7}" stroke="${color}" stroke-width="0.6"/>
+            <circle cx="${x}" cy="${y}" r="${r * 0.5}" fill="${color}" fill-opacity="0.4" stroke="none"/>
           </g>`;
         }
       };
     }
-    // лиственные по умолчанию
     return {
       symbol: (x, y, r) => `<g>
-        <circle cx="${x}" cy="${y}" r="${r}" fill="#7fc46a" fill-opacity="0.35" stroke="#3f7a2a" stroke-width="0.8"/>
-        <circle cx="${x}" cy="${y}" r="${Math.max(0.8, r*0.28)}" fill="#3f7a2a"/>
+        <circle cx="${x}" cy="${y}" r="${r}" fill="${color}" fill-opacity="0.4" stroke="${color}" stroke-width="0.8"/>
+        <circle cx="${x}" cy="${y}" r="${Math.max(0.8, r * 0.28)}" fill="${color}"/>
       </g>`
     };
   }
 
   function arrowHead(x, y, ux, uy, size) {
-    // ux,uy - direction
     const px = -uy, py = ux;
     const tipX = x + ux * size;
     const tipY = y + uy * size;
@@ -272,7 +313,7 @@
 
   function fmtNum(v) {
     const n = Number(v);
-    if (!Number.isFinite(n)) return '—';
+    if (v === null || v === undefined || v === '' || !Number.isFinite(n)) return '—';
     return String(n);
   }
 

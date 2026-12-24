@@ -107,17 +107,24 @@
         </div>
 
         <div class="coords-block">
-          <h3>Параметры насаждения</h3>
+          <div class="panel-title-row">
+            <h3>Породы и состав насаждения</h3>
+            <button id="btn-add-species" class="btn btn-secondary btn-small" type="button" title="Добавить ещё одну породу на участок">+ Добавить породу</button>
+          </div>
+          <div id="species-list" class="species-list"></div>
+          <div id="species-summary" class="species-summary muted small"></div>
+          <p class="muted small">Доля — процент деревьев породы на участке (доли автоматически нормируются к 100%). Породы равномерно смешиваются по площади: например, 90% сосны и 10% дуба — сосна по всему участку, дуб вкраплениями.</p>
+        </div>
+
+        <div class="coords-block">
+          <h3>Параметры посадки</h3>
           <div class="params-grid">
-            <label class="field"><span>Порода</span><input type="text" id="species" placeholder="Сосна обыкновенная"></label>
-            <label class="field"><span>Высота, м</span><input type="number" step="0.1" min="0" id="height" placeholder="25"></label>
-            <label class="field"><span>Диаметр ствола, см</span><input type="number" step="0.1" min="0" id="diameter" placeholder="24"></label>
             <label class="field"><span>Шаг посадки в ряду, м</span><input type="number" step="0.1" min="0.1" id="spacing-in-row" placeholder="1.0"></label>
             <label class="field"><span>Шаг между рядами, м</span><input type="number" step="0.1" min="0.1" id="spacing-between-rows" placeholder="2.0"></label>
             <label class="field"><span>Проезд: ширина, м</span><input type="number" step="0.1" min="0" id="drive-width" placeholder="4.0"></label>
             <label class="field"><span>Проезд: через каждые N рядов</span><input type="number" step="1" min="0" id="drive-every" placeholder="10"></label>
           </div>
-          <p class="muted small">Проезд — поперечный (технологический коридор). Если проезды не нужны, оставьте 0.</p>
+          <p class="muted small">Общие для участка шаг рядов и проезды; высота и диаметр задаются для каждой породы отдельно. Проезд — поперечный (технологический коридор). Если проезды не нужны, оставьте 0.</p>
         </div>
 
         <div class="actions-row">
@@ -135,12 +142,13 @@
           <div class="result-item"><span class="result-label">Рядов</span><span id="res-rows" class="result-value">—</span></div>
           <div class="result-item"><span class="result-label">Проездов</span><span id="res-drives" class="result-value">—</span></div>
         </div>
+        <div id="res-species" class="species-breakdown"></div>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
                 <th>Участок</th>
-                <th>Порода</th>
+                <th>Порода (доля)</th>
                 <th>Высота, м</th>
                 <th>Диаметр, см</th>
                 <th>Шаг в ряду, м</th>
@@ -186,6 +194,7 @@
       document.write('<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""><\/script>');
     }
   </script>
+  <script src="species.js"></script>
   <script src="layout.js"></script>
   <script src="map.js"></script>
   <script src="scheme.js"></script>

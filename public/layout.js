@@ -8,7 +8,6 @@
   function toDeg(rad) { return rad * 180 / Math.PI; }
 
   function normalizeLng(lng) {
-    // не критично для РБ, но пусть будет аккуратно
     return lng;
   }
 
@@ -30,11 +29,6 @@
     const lat = origin.lat + toDeg(pt.y / EARTH_R);
     const lng = origin.lng + toDeg(pt.x / (EARTH_R * Math.cos(lat0)));
     return { lat, lng: normalizeLng(lng) };
-  }
-
-  function dist(a, b) {
-    const dx = a.x - b.x, dy = a.y - b.y;
-    return Math.sqrt(dx * dx + dy * dy);
   }
 
   function sub(a, b) { return { x: a.x - b.x, y: a.y - b.y }; }
@@ -63,7 +57,6 @@
   }
 
   function pointInPolygon(pt, poly) {
-    // ray casting
     let inside = false;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
       const xi = poly[i].x, yi = poly[i].y;
@@ -76,14 +69,13 @@
   }
 
   function linePolygonIntersections(originPt, dir, poly) {
-    // Линия: originPt + dir * t. Возвращает отсортированные значения t пересечений.
     const ts = [];
     for (let i = 0; i < poly.length; i++) {
       const a = poly[i];
       const b = poly[(i + 1) % poly.length];
       const ab = sub(b, a);
-      const denom = cross(dir, ab); // dir.x*ab.y - dir.y*ab.x
-      if (Math.abs(denom) < 1e-9) continue; // параллельно
+      const denom = cross(dir, ab);
+      if (Math.abs(denom) < 1e-9) continue;
       const ap = sub(a, originPt);
       const t = cross(ap, ab) / denom;
       const u = cross(ap, dir) / denom;
@@ -92,14 +84,9 @@
       }
     }
     ts.sort((a, b) => a - b);
-    // Убираем дубли (касания/вершины)
     const uniq = [];
     for (const t of ts) {
       if (uniq.length === 0 || Math.abs(t - uniq[uniq.length - 1]) > 1e-6) uniq.push(t);
-      else {
-        // дубликат от вершины - оставляем один, чтобы не ломать парность
-        // но лучше сохранить парность: пропускаем
-      }
     }
     return uniq;
   }
@@ -112,13 +99,10 @@
       const t2 = ts[i + 1];
       if (t2 - t1 > 1e-6) segments.push([t1, t2]);
     }
-    // fallback: если из-за численных особенностей получилось нечётное число,
-    // пробуем попарно по ближайшим
     if (segments.length === 0 && ts.length > 1) {
       for (let i = 0; i + 1 < ts.length; i++) {
         const t1 = ts[i], t2 = ts[i + 1];
         if (t2 - t1 > 1e-4) {
-          const mid = originPt.x + dir.x * (t1 + t2) / 2; // not used
           segments.push([t1, t2]);
           i++;
         }
@@ -127,10 +111,149 @@
     return segments;
   }
 
+  // Список пород участка с нормализованными долями (в сумме 100%)
+  function normalizeSpeciesList(plot) {
+    const raw = plot && Array.isArray(plot.speciesList) ? plot.speciesList : [];
+    let list = raw.map(s => ({
+      species: String((s && s.species) || '').trim() || 'Порода не указана',
+      share: Number(s && s.share)
+    })).filter(s => Number.isFinite(s.share) && s.share > 0);
+
+    if (!list.length) {
+      list = [{
+        species: String((plot && plot.species) || '').trim() || 'Порода не указана',
+        share: 100
+      }];
+    }
+
+    // Объединяем записи с одинаковым названием породы
+    const merged = [];
+    const byKey = new Map();
+    for (const item of list) {
+      const key = item.species.toLowerCase();
+      if (byKey.has(key)) {
+        byKey.get(key).share += item.share;
+      } else {
+        const copy = { species: item.species, share: item.share };
+        byKey.set(key, copy);
+        merged.push(copy);
+      }
+    }
+    const total = merged.reduce((sum, s) => sum + s.share, 0) || 1;
+    return merged.map(s => ({ species: s.species, share: s.share / total * 100 }));
+  }
+
+  // Распределение total мест пропорционально весам (метод наибольших остатков)
+  function apportion(weights, total) {
+    if (!weights.length || total <= 0) return weights.map(() => 0);
+    const sum = weights.reduce((a, b) => a + b, 0) || 1;
+    const raw = weights.map(w => w / sum * total);
+    const counts = raw.map(v => Math.floor(v));
+    let left = total - counts.reduce((a, b) => a + b, 0);
+    const order = raw
+      .map((v, i) => ({ i, frac: v - Math.floor(v) }))
+      .sort((a, b) => b.frac - a.frac || a.i - b.i);
+    for (let k = 0; left > 0 && k < order.length; k++, left--) {
+      counts[order[k].i]++;
+    }
+    return counts;
+  }
+
+  // Равномерно-смешанное размещение пород по точкам посадки:
+  // доли пород выдерживаются по количеству, внутри рядов деревья чередуются,
+  // а рисунок смещается от ряда к ряду, чтобы вкрапления не выстраивались в столбцы.
+  function assignSpecies(points, speciesList) {
+    const n = points.length;
+    if (!n) return [];
+    const m = speciesList.length;
+    const totalCounts = apportion(speciesList.map(s => s.share), n);
+
+    // Группируем точки по рядам (points идут последовательно по рядам)
+    const rows = [];
+    for (let i = 0; i < n; i++) {
+      if (!rows.length || rows[rows.length - 1].row !== points[i].row) {
+        rows.push({ row: points[i].row, indices: [] });
+      }
+      rows[rows.length - 1].indices.push(i);
+    }
+
+    const remaining = totalCounts.slice();
+    let remainingPoints = n;
+    const result = new Array(n);
+
+    for (let r = 0; r < rows.length; r++) {
+      const rowIndices = rows[r].indices;
+      const rowLen = rowIndices.length;
+      if (!rowLen) continue;
+
+      // Сколько деревьев каждой породы приходится на этот ряд
+      const exact = remaining.map(c => c * rowLen / remainingPoints);
+      const rowCounts = exact.map(v => Math.floor(v));
+      let left = rowLen - rowCounts.reduce((a, b) => a + b, 0);
+      const fracOrder = exact
+        .map((v, i) => ({ i, frac: v - Math.floor(v) }))
+        .sort((a, b) => b.frac - a.frac || ((a.i + r) % m) - ((b.i + r) % m));
+      for (let k = 0; left > 0 && k < fracOrder.length; k++, left--) {
+        rowCounts[fracOrder[k].i]++;
+      }
+
+      // Страховка: не превысить оставшиеся лимиты пород
+      for (let i = 0; i < m; i++) {
+        if (rowCounts[i] > remaining[i]) {
+          let excess = rowCounts[i] - remaining[i];
+          rowCounts[i] -= excess;
+          for (let j = 0; j < m && excess > 0; j++) {
+            if (j === i) continue;
+            const addCnt = Math.min(excess, remaining[j] - rowCounts[j]);
+            if (addCnt > 0) {
+              rowCounts[j] += addCnt;
+              excess -= addCnt;
+            }
+          }
+        }
+      }
+
+      // Равномерно чередуем породы внутри ряда
+      const totalsInRow = rowCounts.slice();
+      const toPlace = rowCounts.slice();
+      const placed = new Array(m).fill(0);
+      const seq = [];
+      for (let pos = 0; pos < rowLen; pos++) {
+        let best = -1;
+        let bestIdeal = Infinity;
+        for (let s = 0; s < m; s++) {
+          if (toPlace[s] <= 0) continue;
+          const ideal = (placed[s] + 0.5) * rowLen / totalsInRow[s];
+          if (ideal < bestIdeal - 1e-9 ||
+              (Math.abs(ideal - bestIdeal) <= 1e-9 && ((s + r) % m) < ((best + r) % m))) {
+            bestIdeal = ideal;
+            best = s;
+          }
+        }
+        if (best < 0) best = toPlace.findIndex(c => c > 0);
+        if (best < 0) best = 0;
+        seq.push(best);
+        placed[best]++;
+        toPlace[best]--;
+        remaining[best]--;
+      }
+
+      // Сдвиг рисунка по ряду от ряда к ряду
+      const shift = rowLen > 1 ? (r * 3) % rowLen : 0;
+      for (let pos = 0; pos < rowLen; pos++) {
+        const s = seq[(pos + shift) % rowLen];
+        result[rowIndices[pos]] = speciesList[s].species;
+      }
+      remainingPoints -= rowLen;
+    }
+
+    return result;
+  }
+
   function computePlanting(plot) {
     const coords = (plot.coords || []).filter(p => isFiniteNum(p.lat) && isFiniteNum(p.lng));
     if (coords.length !== 4) {
-      return { error: 'Нужно задать 4 координаты участка.', trees: [], rowsCount: 0, drivesCount: 0, areaM2: 0, treeCount: 0 };
+      return { error: 'Нужно задать 4 координаты участка.', trees: [], rowsCount: 0, drivesCount: 0, areaM2: 0, treeCount: 0, speciesStats: [], species: [] };
     }
 
     const spacingInRow = positiveNum(plot.spacingInRow, 0);
@@ -140,7 +263,7 @@
     const sideIndex = Math.max(0, Math.min(3, Math.floor(nonNegativeNum(plot.rowDirection, 0))));
 
     if (spacingInRow <= 0 || spacingBetweenRows <= 0) {
-      return { error: 'Шаг посадки и шаг между рядами должны быть больше 0.', trees: [], rowsCount: 0, drivesCount: 0, areaM2: polygonAreaM2(coords), treeCount: 0 };
+      return { error: 'Шаг посадки и шаг между рядами должны быть больше 0.', trees: [], rowsCount: 0, drivesCount: 0, areaM2: polygonAreaM2(coords), treeCount: 0, speciesStats: [], species: [] };
     }
 
     const origin = getOrigin(coords);
@@ -148,22 +271,19 @@
     const areaM2 = Math.abs(polygonSignedArea(poly));
 
     if (areaM2 < 1) {
-      return { error: 'Площадь участка слишком мала или точки заданы некорректно.', trees: [], rowsCount: 0, drivesCount: 0, areaM2, treeCount: 0 };
+      return { error: 'Площадь участка слишком мала или точки заданы некорректно.', trees: [], rowsCount: 0, drivesCount: 0, areaM2, treeCount: 0, speciesStats: [], species: [] };
     }
 
-    // Направление рядов: вдоль выбранной стороны
     const a = poly[sideIndex];
     const b = poly[(sideIndex + 1) % 4];
     let dir = norm(sub(b, a));
     if (len(sub(b, a)) < 1e-6) {
-      // fallback: следующая сторона
       const a2 = poly[(sideIndex + 1) % 4];
       const b2 = poly[(sideIndex + 2) % 4];
       dir = norm(sub(b2, a2));
     }
-    const prp = perp(dir); // перпендикуляр (направление "между рядами")
+    const prp = perp(dir);
 
-    // Проекции полигона
     let minP = Infinity, maxP = -Infinity;
     let minT = Infinity, maxT = -Infinity;
     for (const p of poly) {
@@ -175,31 +295,27 @@
       if (dt > maxT) maxT = dt;
     }
 
-    const trees = [];
+    const points = [];
     let rowsCount = 0;
     let drivesCount = 0;
-    let rowIndex = 0; // индекс ряда (посаженного)
+    let rowIndex = 0;
 
-    // начинаем с отступа половины шага от края
     let offset = minP + spacingBetweenRows / 2;
     const maxOffset = maxP - spacingBetweenRows / 2 + 1e-6;
 
-    // Базовая точка для линии ряда: точка с проекцией offset на prp и 0 на dir
-    // line point = prp * offset + dir * t
     while (offset <= maxOffset) {
       const rowOrigin = mul(prp, offset);
       const segments = buildRowSegments(rowOrigin, dir, poly);
       let rowHasTree = false;
 
       for (const [t1, t2] of segments) {
-        // отступаем по полшага от краёв
         let t = t1 + spacingInRow / 2;
         const tEnd = t2 - spacingInRow / 2 + 1e-6;
         while (t <= tEnd) {
           const pt = add(rowOrigin, mul(dir, t));
           if (pointInPolygon(pt, poly)) {
             const ll = fromLocalMeters(pt, origin);
-            trees.push({
+            points.push({
               lat: ll.lat,
               lng: ll.lng,
               row: rowIndex + 1
@@ -213,9 +329,7 @@
       if (rowHasTree || segments.length > 0) {
         rowsCount++;
         rowIndex++;
-        // после каждого N-го ряда вставляем проезд
         if (driveEvery > 0 && driveWidth > 0 && (rowIndex % driveEvery === 0)) {
-          // следующий ряд должен быть через driveWidth от текущего
           const gap = Math.max(driveWidth, spacingBetweenRows);
           offset += gap;
           drivesCount++;
@@ -223,14 +337,26 @@
           offset += spacingBetweenRows;
         }
       } else {
-        // пустая линия (ряд не попал) - просто двигаемся дальше
         offset += spacingBetweenRows;
       }
 
-      // защита от бесконечного цикла
       if (spacingBetweenRows <= 0 || spacingInRow <= 0) break;
       if (rowsCount > 20000) break;
     }
+
+    const speciesList = normalizeSpeciesList(plot);
+    const assignedSpecies = assignSpecies(points, speciesList);
+    const trees = points.map((p, i) => ({
+      lat: p.lat,
+      lng: p.lng,
+      row: p.row,
+      species: assignedSpecies[i] || speciesList[0].species
+    }));
+
+    const counts = new Map();
+    for (const sp of speciesList) counts.set(sp.species, 0);
+    for (const t of trees) counts.set(t.species, (counts.get(t.species) || 0) + 1);
+    const speciesStats = speciesList.map(sp => ({ species: sp.species, share: sp.share, count: counts.get(sp.species) || 0 }));
 
     return {
       trees,
@@ -238,6 +364,8 @@
       drivesCount,
       areaM2,
       treeCount: trees.length,
+      species: speciesList,
+      speciesStats,
       origin,
       dir,
       prp,
@@ -276,6 +404,7 @@
     fromLocalMeters,
     polygonAreaM2,
     computePlanting,
+    normalizeSpeciesList,
     formatAreaHa
   };
 })(window);
