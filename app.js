@@ -1,0 +1,655 @@
+/* Основная логика приложения. */
+(function () {
+  'use strict';
+
+  const STORAGE_KEY = 'forest-master-rb-v1';
+
+  let state = {
+    plots: [],
+    activePlotId: null
+  };
+
+  // ---------- Утилиты ----------
+  function uid() {
+    return 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+  }
+
+  function $(id) { return document.getElementById(id); }
+
+  function numVal(id) {
+    const v = $(id).value.trim();
+    if (v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function strVal(id) { return $(id).value.trim(); }
+
+  function setVal(id, value) {
+    const el = $(id);
+    if (!el) return;
+    el.value = (value === null || value === undefined) ? '' : value;
+  }
+
+  function isFiniteNum(v) { return typeof v === 'number' && Number.isFinite(v); }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function showStatus(msg, type) {
+    const el = $('status');
+    el.textContent = msg || '';
+    el.className = 'status ' + (type || '');
+  }
+
+  function getActivePlot() {
+    return state.plots.find(p => p.id === state.activePlotId) || null;
+  }
+
+  // ---------- Хранилище ----------
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (e) {
+      console.warn('Не удалось сохранить в localStorage', e);
+    }
+  }
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return false;
+      const data = JSON.parse(raw);
+      if (!data || !Array.isArray(data.plots)) return false;
+      state.plots = data.plots;
+      state.activePlotId = data.activePlotId || (state.plots[0] && state.plots[0].id) || null;
+      return true;
+    } catch (e) {
+      console.warn('Не удалось загрузить localStorage', e);
+      return false;
+    }
+  }
+
+  // ---------- Данные ----------
+  function createPlot(name) {
+    return {
+      id: uid(),
+      name: name || 'Новый участок',
+      coords: [
+        { lat: null, lng: null },
+        { lat: null, lng: null },
+        { lat: null, lng: null },
+        { lat: null, lng: null }
+      ],
+      rowDirection: 0,
+      species: 'Сосна обыкновенная',
+      height: 25,
+      diameter: 24,
+      spacingInRow: 1.0,
+      spacingBetweenRows: 2.0,
+      driveWidth: 4.0,
+      driveEvery: 10,
+      trees: [],
+      treeCount: 0,
+      rowsCount: 0,
+      drivesCount: 0,
+      areaM2: 0
+    };
+  }
+
+  function ensureInitialData() {
+    if (state.plots.length > 0) return;
+    const demo = createPlot('Участок 1 (пример)');
+    // Пример в РБ (условные координаты около Минского района)
+    demo.coords = [
+      { lat: 53.92780, lng: 27.68820 },
+      { lat: 53.92780, lng: 27.69100 },
+      { lat: 53.92610, lng: 27.69100 },
+      { lat: 53.92610, lng: 27.68820 }
+    ];
+    state.plots.push(demo);
+    state.activePlotId = demo.id;
+  }
+
+  // ---------- Форма ----------
+  function readFormToPlot(plot) {
+    if (!plot) return;
+    plot.name = strVal('plot-name') || 'Без названия';
+    plot.rowDirection = parseInt($('row-direction').value, 10) || 0;
+    plot.coords = [
+      { lat: numVal('p1lat'), lng: numVal('p1lng') },
+      { lat: numVal('p2lat'), lng: numVal('p2lng') },
+      { lat: numVal('p3lat'), lng: numVal('p3lng') },
+      { lat: numVal('p4lat'), lng: numVal('p4lng') }
+    ];
+    plot.species = strVal('species');
+    plot.height = numVal('height');
+    plot.diameter = numVal('diameter');
+    plot.spacingInRow = numVal('spacing-in-row');
+    plot.spacingBetweenRows = numVal('spacing-between-rows');
+    plot.driveWidth = numVal('drive-width');
+    plot.driveEvery = numVal('drive-every');
+  }
+
+  function fillFormFromPlot(plot) {
+    if (!plot) {
+      setVal('plot-name', '');
+      setVal('row-direction', '0');
+      ['p1lat','p1lng','p2lat','p2lng','p3lat','p3lng','p4lat','p4lng'].forEach(id => setVal(id, ''));
+      setVal('species', '');
+      setVal('height', '');
+      setVal('diameter', '');
+      setVal('spacing-in-row', '');
+      setVal('spacing-between-rows', '');
+      setVal('drive-width', '');
+      setVal('drive-every', '');
+      $('active-plot-name').textContent = 'участок не выбран';
+      return;
+    }
+    setVal('plot-name', plot.name);
+    setVal('row-direction', String(plot.rowDirection ?? 0));
+    const c = plot.coords || [];
+    setVal('p1lat', c[0] && c[0].lat); setVal('p1lng', c[0] && c[0].lng);
+    setVal('p2lat', c[1] && c[1].lat); setVal('p2lng', c[1] && c[1].lng);
+    setVal('p3lat', c[2] && c[2].lat); setVal('p3lng', c[2] && c[2].lng);
+    setVal('p4lat', c[3] && c[3].lat); setVal('p4lng', c[3] && c[3].lng);
+    setVal('species', plot.species);
+    setVal('height', plot.height);
+    setVal('diameter', plot.diameter);
+    setVal('spacing-in-row', plot.spacingInRow);
+    setVal('spacing-between-rows', plot.spacingBetweenRows);
+    setVal('drive-width', plot.driveWidth);
+    setVal('drive-every', plot.driveEvery);
+    $('active-plot-name').textContent = plot.name || 'Без названия';
+  }
+
+  function collectFormAndSave() {
+    const plot = getActivePlot();
+    if (!plot) return;
+    readFormToPlot(plot);
+    saveState();
+    renderPlotsList();
+    renderSchemeSelect();
+  }
+
+  // ---------- Рендер ----------
+  function renderPlotsList() {
+    const container = $('plots-list');
+    if (state.plots.length === 0) {
+      container.innerHTML = '<div class="plots-empty">Нет участков. Нажмите «Добавить участок».</div>';
+      return;
+    }
+    container.innerHTML = state.plots.map(plot => {
+      const active = plot.id === state.activePlotId ? 'active' : '';
+      const meta = [];
+      if (isFiniteNum(plot.areaM2) && plot.areaM2 > 0) meta.push((plot.areaM2 / 10000).toFixed(4) + ' га');
+      if (isFiniteNum(plot.treeCount) && plot.treeCount > 0) meta.push(plot.treeCount + ' дер.');
+      return `<div class="plot-item ${active}" data-id="${escapeHtml(plot.id)}">
+        <div>
+          <div class="plot-item-name">${escapeHtml(plot.name || 'Без названия')}</div>
+          <div class="plot-item-meta">${escapeHtml(meta.join(' · ') || 'не рассчитан')}</div>
+        </div>
+        <div class="plot-item-meta">${plot.coords && plot.coords.filter(c=>isFiniteNum(c.lat)&&isFiniteNum(c.lng)).length === 4 ? '4 точки' : 'нет координат'}</div>
+      </div>`;
+    }).join('');
+
+    container.querySelectorAll('.plot-item').forEach(el => {
+      el.addEventListener('click', () => {
+        selectPlot(el.getAttribute('data-id'));
+      });
+    });
+  }
+
+  function renderSummary() {
+    const body = $('summary-body');
+    const rows = state.plots.filter(p => isFiniteNum(p.treeCount) && p.treeCount > 0);
+    if (rows.length === 0) {
+      body.innerHTML = '<tr><td colspan="8" class="muted">Пока нет рассчитанных участков</td></tr>';
+      return;
+    }
+    body.innerHTML = rows.map(p => {
+      const drive = (Number(p.driveWidth) > 0 && Number(p.driveEvery) > 0)
+        ? `${p.driveWidth} м / ${p.driveEvery} ряд.`
+        : '—';
+      return `<tr>
+        <td>${escapeHtml(p.name || '')}</td>
+        <td>${escapeHtml(p.species || '—')}</td>
+        <td>${fmt(p.height)}</td>
+        <td>${fmt(p.diameter)}</td>
+        <td>${fmt(p.spacingInRow)}</td>
+        <td>${fmt(p.spacingBetweenRows)}</td>
+        <td>${escapeHtml(drive)}</td>
+        <td><strong>${p.treeCount}</strong></td>
+      </tr>`;
+    }).join('');
+  }
+
+  function fmt(v) {
+    if (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) return '—';
+    return String(v);
+  }
+
+  function renderSchemeSelect() {
+    const sel = $('scheme-plot-select');
+    const prev = sel.value;
+    sel.innerHTML = '';
+    if (state.plots.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Нет участков';
+      sel.appendChild(opt);
+      return;
+    }
+    state.plots.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name || 'Без названия';
+      sel.appendChild(opt);
+    });
+    // выбираем активный или предыдущий
+    if (state.activePlotId && state.plots.some(p => p.id === state.activePlotId)) {
+      sel.value = state.activePlotId;
+    } else if (prev && state.plots.some(p => p.id === prev)) {
+      sel.value = prev;
+    }
+  }
+
+  function renderResults(plot) {
+    if (!plot || !isFiniteNum(plot.areaM2) || plot.areaM2 <= 0) {
+      $('res-area').textContent = '—';
+      $('res-trees').textContent = '—';
+      $('res-rows').textContent = '—';
+      $('res-drives').textContent = '—';
+      return;
+    }
+    $('res-area').textContent = (plot.areaM2 / 10000).toFixed(4) + ' га';
+    $('res-trees').textContent = String(plot.treeCount ?? '—');
+    $('res-rows').textContent = String(plot.rowsCount ?? '—');
+    $('res-drives').textContent = String(plot.drivesCount ?? '—');
+  }
+
+  function refreshMap() {
+    window.MapView.renderPlots(state.plots, state.activePlotId, {
+      onPointMove: function (plotId, pointIndex, latlng) {
+        const plot = state.plots.find(p => p.id === plotId);
+        if (!plot) return;
+        if (!Array.isArray(plot.coords)) plot.coords = [{lat:null,lng:null},{lat:null,lng:null},{lat:null,lng:null},{lat:null,lng:null}];
+        plot.coords[pointIndex] = { lat: roundCoord(latlng.lat), lng: roundCoord(latlng.lng) };
+        // при ручном перемещении сбрасываем старый расчёт деревьев, чтобы не было путаницы
+        plot.trees = [];
+        plot.treeCount = 0;
+        plot.rowsCount = 0;
+        plot.drivesCount = 0;
+        plot.areaM2 = window.Layout.polygonAreaM2(plot.coords.filter(c => isFiniteNum(c.lat) && isFiniteNum(c.lng)));
+
+        if (state.activePlotId === plotId) {
+          fillFormFromPlot(plot);
+          renderResults(plot);
+        }
+        saveState();
+        renderPlotsList();
+        renderSummary();
+        refreshMap();
+        showStatus('Точка ' + (pointIndex + 1) + ' перемещена мышкой. Нажмите «Рассчитать и нарисовать» для пересчёта.', 'ok');
+      }
+    });
+  }
+
+  function refreshScheme() {
+    const sel = $('scheme-plot-select');
+    const plot = state.plots.find(p => p.id === sel.value) || getActivePlot();
+    window.Scheme.renderScheme($('scheme-container'), plot);
+  }
+
+  // ---------- Действия ----------
+  function selectPlot(id) {
+    // сохранить текущую форму перед переключением
+    const current = getActivePlot();
+    if (current) readFormToPlot(current);
+
+    state.activePlotId = id;
+    const plot = getActivePlot();
+    fillFormFromPlot(plot);
+    renderPlotsList();
+    renderResults(plot);
+    refreshMap();
+    renderSchemeSelect();
+    if (plot) $('scheme-plot-select').value = plot.id;
+    refreshScheme();
+    saveState();
+  }
+
+  function addPlot() {
+    const current = getActivePlot();
+    if (current) readFormToPlot(current);
+
+    const n = state.plots.length + 1;
+    const plot = createPlot('Участок ' + n);
+    state.plots.push(plot);
+    state.activePlotId = plot.id;
+    fillFormFromPlot(plot);
+    renderPlotsList();
+    renderResults(plot);
+    renderSchemeSelect();
+    $('scheme-plot-select').value = plot.id;
+    refreshMap();
+    refreshScheme();
+    saveState();
+    showStatus('Добавлен новый участок. Задайте координаты и параметры.', 'ok');
+  }
+
+  function deleteActivePlot() {
+    const plot = getActivePlot();
+    if (!plot) return;
+    if (!confirm('Удалить участок «' + (plot.name || 'Без названия') + '»?')) return;
+    state.plots = state.plots.filter(p => p.id !== plot.id);
+    state.activePlotId = state.plots[0] ? state.plots[0].id : null;
+    fillFormFromPlot(getActivePlot());
+    renderPlotsList();
+    renderResults(getActivePlot());
+    renderSchemeSelect();
+    refreshMap();
+    refreshScheme();
+    saveState();
+    showStatus('Участок удалён.', 'ok');
+  }
+
+  function calculateAndDraw() {
+    const plot = getActivePlot();
+    if (!plot) {
+      showStatus('Сначала добавьте участок.', 'warn');
+      return;
+    }
+    readFormToPlot(plot);
+
+    const coords = plot.coords || [];
+    const valid = coords.filter(c => isFiniteNum(c.lat) && isFiniteNum(c.lng));
+    if (valid.length !== 4) {
+      showStatus('Нужно указать все 4 координаты (широта и долгота).', 'err');
+      saveState();
+      renderPlotsList();
+      refreshMap();
+      return;
+    }
+
+    if (!Number.isFinite(Number(plot.spacingInRow)) || Number(plot.spacingInRow) <= 0 ||
+        !Number.isFinite(Number(plot.spacingBetweenRows)) || Number(plot.spacingBetweenRows) <= 0) {
+      showStatus('Шаг посадки и шаг между рядами должны быть больше 0.', 'err');
+      saveState();
+      return;
+    }
+
+    const result = window.Layout.computePlanting(plot);
+    if (result.error) {
+      showStatus(result.error, 'err');
+      plot.trees = [];
+      plot.treeCount = 0;
+      plot.rowsCount = 0;
+      plot.drivesCount = 0;
+      plot.areaM2 = result.areaM2 || window.Layout.polygonAreaM2(plot.coords);
+    } else {
+      plot.trees = result.trees;
+      plot.treeCount = result.treeCount;
+      plot.rowsCount = result.rowsCount;
+      plot.drivesCount = result.drivesCount;
+      plot.areaM2 = result.areaM2;
+      showStatus(
+        'Готово: ' + plot.treeCount + ' деревьев, рядов — ' + plot.rowsCount +
+        ', площадь — ' + (plot.areaM2 / 10000).toFixed(4) + ' га.',
+        'ok'
+      );
+    }
+
+    saveState();
+    renderPlotsList();
+    renderResults(plot);
+    renderSummary();
+    renderSchemeSelect();
+    $('scheme-plot-select').value = plot.id;
+    refreshMap();
+    window.MapView.focusPlot(plot);
+    refreshScheme();
+  }
+
+  function startPickCoords() {
+    const plot = getActivePlot();
+    if (!plot) {
+      showStatus('Сначала добавьте участок.', 'warn');
+      return;
+    }
+    if (typeof window.L === 'undefined') {
+      showStatus('Карта недоступна (Leaflet не загружен). Введите координаты вручную в поля ниже.', 'warn');
+      return;
+    }
+    readFormToPlot(plot);
+    saveState();
+
+    showStatus('Режим выбора точек: кликните на карте 4 точки по обходу участка (1/4).', 'warn');
+    $('map-hint').textContent = 'Кликните на карте точку 1 из 4...';
+
+    window.MapView.setPickMode(true, {
+      onProgress: function (count) {
+        if (count < 4) {
+          $('map-hint').textContent = 'Кликните на карте точку ' + (count + 1) + ' из 4...';
+          showStatus('Режим выбора точек: выбрано ' + count + ' из 4.', 'warn');
+        }
+      },
+      onComplete: function (points) {
+        const p = getActivePlot();
+        if (!p) return;
+        p.coords = points.map(pt => ({ lat: roundCoord(pt.lat), lng: roundCoord(pt.lng) }));
+        fillFormFromPlot(p);
+        saveState();
+        renderPlotsList();
+        refreshMap();
+        $('map-hint').textContent = '4 точки выбраны. Проверьте координаты и нажмите «Рассчитать и нарисовать».';
+        showStatus('Координаты 4 точек заполнены. Нажмите «Рассчитать и нарисовать».', 'ok');
+      }
+    });
+  }
+
+  function roundCoord(v) {
+    return Math.round(v * 1000000) / 1000000;
+  }
+
+  function clearCoords() {
+    const plot = getActivePlot();
+    if (!plot) return;
+    plot.coords = [
+      { lat: null, lng: null }, { lat: null, lng: null },
+      { lat: null, lng: null }, { lat: null, lng: null }
+    ];
+    plot.trees = [];
+    plot.treeCount = 0; plot.rowsCount = 0; plot.drivesCount = 0; plot.areaM2 = 0;
+    window.MapView.clearPick();
+    fillFormFromPlot(plot);
+    saveState();
+    renderPlotsList();
+    renderResults(plot);
+    refreshMap();
+    refreshScheme();
+    showStatus('Координаты очищены.', 'ok');
+  }
+
+  // ---------- Экспорт/импорт ----------
+  function exportJSON() {
+    collectFormAndSave();
+    const data = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      app: 'Мастер леса РБ',
+      state: state
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'les-uchastki.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showStatus('Проект экспортирован в файл les-uchastki.json.', 'ok');
+  }
+
+  function importJSON(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function (e) {
+      try {
+        const data = JSON.parse(String(e.target.result));
+        const importedState = data && data.state ? data.state : data;
+        if (!importedState || !Array.isArray(importedState.plots)) {
+          throw new Error('В файле нет данных участков.');
+        }
+        // нормализация
+        state.plots = importedState.plots.map(normalizePlot).filter(Boolean);
+        state.activePlotId = importedState.activePlotId && state.plots.some(p => p.id === importedState.activePlotId)
+          ? importedState.activePlotId
+          : (state.plots[0] ? state.plots[0].id : null);
+        saveState();
+        fillFormFromPlot(getActivePlot());
+        renderPlotsList();
+        renderResults(getActivePlot());
+        renderSummary();
+        renderSchemeSelect();
+        refreshMap();
+        if (getActivePlot()) window.MapView.focusPlot(getActivePlot());
+        else window.MapView.focusAll(state.plots);
+        refreshScheme();
+        showStatus('Проект импортирован: участков — ' + state.plots.length + '.', 'ok');
+      } catch (err) {
+        console.error(err);
+        showStatus('Ошибка импорта: ' + (err.message || 'неверный файл'), 'err');
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  }
+
+  function normalizePlot(p) {
+    if (!p || typeof p !== 'object') return null;
+    const plot = createPlot(p.name || 'Участок');
+    plot.id = p.id || plot.id;
+    plot.name = p.name || plot.name;
+    plot.rowDirection = Number.isFinite(Number(p.rowDirection)) ? Number(p.rowDirection) : 0;
+    plot.species = p.species || '';
+    plot.height = toNumOrNull(p.height);
+    plot.diameter = toNumOrNull(p.diameter);
+    plot.spacingInRow = toNumOrNull(p.spacingInRow);
+    plot.spacingBetweenRows = toNumOrNull(p.spacingBetweenRows);
+    plot.driveWidth = toNumOrNull(p.driveWidth);
+    plot.driveEvery = toNumOrNull(p.driveEvery);
+    plot.treeCount = toNumOrNull(p.treeCount) || 0;
+    plot.rowsCount = toNumOrNull(p.rowsCount) || 0;
+    plot.drivesCount = toNumOrNull(p.drivesCount) || 0;
+    plot.areaM2 = toNumOrNull(p.areaM2) || 0;
+    plot.trees = Array.isArray(p.trees) ? p.trees.filter(t => isFiniteNum(Number(t.lat)) && isFiniteNum(Number(t.lng))).map(t => ({ lat: Number(t.lat), lng: Number(t.lng), row: t.row })) : [];
+    if (Array.isArray(p.coords) && p.coords.length === 4) {
+      plot.coords = p.coords.map(c => ({
+        lat: toNumOrNull(c.lat),
+        lng: toNumOrNull(c.lng)
+      }));
+    }
+    return plot;
+  }
+
+  function toNumOrNull(v) {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  // ---------- Привязка событий ----------
+  function bindEvents() {
+    $('btn-add-plot').addEventListener('click', addPlot);
+    $('btn-delete-plot').addEventListener('click', deleteActivePlot);
+    $('btn-calc').addEventListener('click', calculateAndDraw);
+    $('btn-pick-coords').addEventListener('click', startPickCoords);
+    $('btn-clear-coords').addEventListener('click', clearCoords);
+    $('btn-export').addEventListener('click', exportJSON);
+    $('btn-print').addEventListener('click', () => {
+      collectFormAndSave();
+      refreshScheme();
+      window.print();
+    });
+    $('input-import').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      importJSON(file);
+      e.target.value = '';
+    });
+    $('btn-scheme-refresh').addEventListener('click', () => {
+      collectFormAndSave();
+      refreshScheme();
+    });
+    $('scheme-plot-select').addEventListener('change', refreshScheme);
+
+    // Автосохранение при изменении полей
+    const inputs = [
+      'plot-name','row-direction','p1lat','p1lng','p2lat','p2lng','p3lat','p3lng','p4lat','p4lng',
+      'species','height','diameter','spacing-in-row','spacing-between-rows','drive-width','drive-every'
+    ];
+    inputs.forEach(id => {
+      const el = $(id);
+      el.addEventListener('change', () => {
+        collectFormAndSave();
+        // при изменении координат обновим контур на карте
+        if (id.startsWith('p') || id === 'plot-name') refreshMap();
+      });
+    });
+  }
+
+  // ---------- Старт ----------
+  function init() {
+    const hasLeaflet = typeof window.L !== 'undefined';
+    if (hasLeaflet) {
+      window.MapView.initMap();
+    } else {
+      const mapEl = $('map');
+      if (mapEl) {
+        mapEl.innerHTML = '<div style="padding:20px;color:#8a3a2a;font-size:14px;line-height:1.5">' +
+          '<strong>Карта не загрузилась</strong> (библиотека Leaflet недоступна).<br>' +
+          'Проверьте интернет или откройте файл через локальный сервер. ' +
+          'Координаты можно вводить вручную, расчёт и схема работают без карты.</div>';
+      }
+    }
+
+    loadState();
+    ensureInitialData();
+
+    fillFormFromPlot(getActivePlot());
+    renderPlotsList();
+    renderResults(getActivePlot());
+    renderSummary();
+    renderSchemeSelect();
+    if (state.activePlotId) $('scheme-plot-select').value = state.activePlotId;
+
+    if (hasLeaflet) {
+      refreshMap();
+      const active = getActivePlot();
+      if (active && active.coords && active.coords.some(c => isFiniteNum(c.lat))) {
+        window.MapView.focusPlot(active);
+      }
+    }
+
+    refreshScheme();
+    bindEvents();
+    saveState();
+
+    if (hasLeaflet) {
+      showStatus('Готово. Можно выбрать точки на карте или ввести координаты вручную. Если карта не видна — переключите слой (кнопка слоёв справа сверху на карте).', 'ok');
+    } else {
+      showStatus('Карта недоступна, но можно вводить координаты вручную и считать схему.', 'warn');
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

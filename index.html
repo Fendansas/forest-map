@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Мастер леса — схема насаждений</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" crossorigin="" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div>
+      <h1>Мастер леса</h1>
+      <p class="subtitle">Планирование участков и схема насаждений (РБ)</p>
+    </div>
+    <div class="header-actions">
+      <button id="btn-export" class="btn btn-secondary" title="Сохранить проект в файл">Экспорт JSON</button>
+      <label class="btn btn-secondary file-label" title="Загрузить проект из файла">
+        Импорт JSON
+        <input type="file" id="input-import" accept=".json,application/json" hidden>
+      </label>
+      <button id="btn-print" class="btn btn-secondary" title="Печать схемы">Печать схемы</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="map-panel">
+      <div class="panel-title-row">
+        <h2>Карта</h2>
+        <div class="map-hint" id="map-hint">Подсказка: выберите участок и нажмите «Указать точки на карте», затем кликните 4 точки.</div>
+      </div>
+      <div id="map"></div>
+      <div class="map-legend">
+        <span><span class="dot dot-plot"></span> контур участка</span>
+        <span><span class="dot dot-tree"></span> деревья</span>
+        <span><span class="dot dot-drive"></span> проезд</span>
+      </div>
+    </section>
+
+    <section class="side-panel">
+      <div class="card">
+        <div class="panel-title-row">
+          <h2>Участки</h2>
+          <button id="btn-add-plot" class="btn btn-primary">+ Добавить участок</button>
+        </div>
+        <div id="plots-list" class="plots-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="panel-title-row">
+          <h2>Данные участка</h2>
+          <span id="active-plot-name" class="muted">участок не выбран</span>
+        </div>
+
+        <div class="form-grid">
+          <label class="field">
+            <span>Название участка</span>
+            <input type="text" id="plot-name" placeholder="Напр. Кв. 12 выд. 3">
+          </label>
+          <label class="field">
+            <span>Ориентация рядов</span>
+            <select id="row-direction">
+              <option value="0">Параллельно стороне 1–2</option>
+              <option value="1">Параллельно стороне 2–3</option>
+              <option value="2">Параллельно стороне 3–4</option>
+              <option value="3">Параллельно стороне 4–1</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="coords-block">
+          <div class="coords-header">
+            <h3>Координаты (широта, долгота)</h3>
+            <div class="coords-actions">
+              <button id="btn-pick-coords" class="btn btn-secondary btn-small">Указать точки на карте</button>
+              <button id="btn-clear-coords" class="btn btn-ghost btn-small">Очистить</button>
+            </div>
+          </div>
+          <div class="coords-grid">
+            <label class="field coord-field"><span>Точка 1</span>
+              <div class="coord-pair">
+                <input type="number" step="any" id="p1lat" placeholder="Широта">
+                <input type="number" step="any" id="p1lng" placeholder="Долгота">
+              </div>
+            </label>
+            <label class="field coord-field"><span>Точка 2</span>
+              <div class="coord-pair">
+                <input type="number" step="any" id="p2lat" placeholder="Широта">
+                <input type="number" step="any" id="p2lng" placeholder="Долгота">
+              </div>
+            </label>
+            <label class="field coord-field"><span>Точка 3</span>
+              <div class="coord-pair">
+                <input type="number" step="any" id="p3lat" placeholder="Широта">
+                <input type="number" step="any" id="p3lng" placeholder="Долгота">
+              </div>
+            </label>
+            <label class="field coord-field"><span>Точка 4</span>
+              <div class="coord-pair">
+                <input type="number" step="any" id="p4lat" placeholder="Широта">
+                <input type="number" step="any" id="p4lng" placeholder="Долгота">
+              </div>
+            </label>
+          </div>
+          <p class="muted small">Формат: десятичные градусы, например <code>53.902284, 27.561831</code>. Порядок точек — по обходу участка.</p>
+        </div>
+
+        <div class="coords-block">
+          <h3>Параметры насаждения</h3>
+          <div class="params-grid">
+            <label class="field"><span>Порода</span><input type="text" id="species" placeholder="Сосна обыкновенная"></label>
+            <label class="field"><span>Высота, м</span><input type="number" step="0.1" min="0" id="height" placeholder="25"></label>
+            <label class="field"><span>Диаметр ствола, см</span><input type="number" step="0.1" min="0" id="diameter" placeholder="24"></label>
+            <label class="field"><span>Шаг посадки в ряду, м</span><input type="number" step="0.1" min="0.1" id="spacing-in-row" placeholder="1.0"></label>
+            <label class="field"><span>Шаг между рядами, м</span><input type="number" step="0.1" min="0.1" id="spacing-between-rows" placeholder="2.0"></label>
+            <label class="field"><span>Проезд: ширина, м</span><input type="number" step="0.1" min="0" id="drive-width" placeholder="4.0"></label>
+            <label class="field"><span>Проезд: через каждые N рядов</span><input type="number" step="1" min="0" id="drive-every" placeholder="10"></label>
+          </div>
+          <p class="muted small">Проезд — поперечный (технологический коридор). Если проезды не нужны, оставьте 0.</p>
+        </div>
+
+        <div class="actions-row">
+          <button id="btn-calc" class="btn btn-primary">Рассчитать и нарисовать</button>
+          <button id="btn-delete-plot" class="btn btn-danger">Удалить участок</button>
+        </div>
+        <div id="status" class="status" aria-live="polite"></div>
+      </div>
+
+      <div class="card">
+        <h2>Результат</h2>
+        <div class="results-grid">
+          <div class="result-item"><span class="result-label">Площадь</span><span id="res-area" class="result-value">—</span></div>
+          <div class="result-item"><span class="result-label">Деревьев влезет</span><span id="res-trees" class="result-value">—</span></div>
+          <div class="result-item"><span class="result-label">Рядов</span><span id="res-rows" class="result-value">—</span></div>
+          <div class="result-item"><span class="result-label">Проездов</span><span id="res-drives" class="result-value">—</span></div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Участок</th>
+                <th>Порода</th>
+                <th>Высота, м</th>
+                <th>Диаметр, см</th>
+                <th>Шаг в ряду, м</th>
+                <th>Шаг рядов, м</th>
+                <th>Проезд</th>
+                <th>Деревьев</th>
+              </tr>
+            </thead>
+            <tbody id="summary-body">
+              <tr><td colspan="8" class="muted">Пока нет рассчитанных участков</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <section class="scheme-section card">
+    <div class="panel-title-row">
+      <h2>Лесная схема (чертёж)</h2>
+      <div class="coords-actions">
+        <label class="field inline-field"><span>Участок:</span>
+          <select id="scheme-plot-select"></select>
+        </label>
+        <button id="btn-scheme-refresh" class="btn btn-secondary btn-small">Обновить схему</button>
+      </div>
+    </div>
+    <p class="muted small">Схематический вид выбранного участка. Для печати используйте кнопку «Печать схемы».</p>
+    <div id="scheme-container" class="scheme-container">
+      <div class="scheme-empty">Выберите участок и нажмите «Рассчитать и нарисовать».</div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <span>Данные сохраняются автоматически в браузере. Для переноса используйте экспорт/импорт JSON.</span>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script>
+    // Если Leaflet не загрузился с jsDelivr, пробуем unpkg
+    if (typeof L === 'undefined') {
+      document.write('<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""><\/script>');
+    }
+  </script>
+  <script src="layout.js"></script>
+  <script src="map.js"></script>
+  <script src="scheme.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
