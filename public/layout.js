@@ -346,11 +346,21 @@
     return result;
   }
 
+  function samePoint(a, b) {
+    if (!a || !b) return false;
+    return Math.abs(Number(a.lat) - Number(b.lat)) < 1e-9 && Math.abs(Number(a.lng) - Number(b.lng)) < 1e-9;
+  }
+
   function computePlanting(plot) {
     const rawCoords = Array.isArray(plot.coords) ? plot.coords : [];
-    const coords = rawCoords.filter(p => p && isFiniteNum(p.lat) && isFiniteNum(p.lng));
+    let coords = rawCoords.filter(p => p && isFiniteNum(p.lat) && isFiniteNum(p.lng));
     if (coords.length < 3 || coords.length !== rawCoords.length) {
       return { error: 'Нужно задать минимум 3 точки контура, у всех точек должны быть широта и долгота.', trees: [], rowsCount: 0, drivesCount: 0, areaM2: 0, treeCount: 0, speciesStats: [], species: [] };
+    }
+    // Если последняя точка повторяет первую (замкнутый контур) — убираем дубликат:
+    // замыкание последней точки на первую и так подразумевается.
+    if (coords.length > 3 && samePoint(coords[0], coords[coords.length - 1])) {
+      coords = coords.slice(0, -1);
     }
     if (!isSimplePolygon(coords)) {
       return { error: 'Контур участка самопересекается или соседние точки совпадают — проверьте порядок и координаты точек.', trees: [], rowsCount: 0, drivesCount: 0, areaM2: 0, treeCount: 0, speciesStats: [], species: [] };

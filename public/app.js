@@ -630,6 +630,18 @@
     }
   }
 
+  function sameLatLng(a, b) {
+    if (!a || !b) return false;
+    return Math.abs(Number(a.lat) - Number(b.lat)) < 1e-9 && Math.abs(Number(a.lng) - Number(b.lng)) < 1e-9;
+  }
+
+  function stripClosingDuplicate(points) {
+    if (Array.isArray(points) && points.length > 3 && sameLatLng(points[0], points[points.length - 1])) {
+      return points.slice(0, -1);
+    }
+    return points;
+  }
+
   function parseCoordsText(text) {
     const points = [];
     const lines = String(text || '').split(/\r?\n/);
@@ -644,7 +656,7 @@
       if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
       points.push({ lat: roundCoord(lat), lng: roundCoord(lng) });
     }
-    return points;
+    return stripClosingDuplicate(points);
   }
 
   function applyPastedCoords() {
@@ -973,6 +985,12 @@
       return;
     }
     readFormToPlot(plot);
+
+    // Если пользователь повторил первую точку в конце (замкнутый контур) — убираем дубликат
+    if (Array.isArray(plot.coords) && plot.coords.length > 3 && sameLatLng(plot.coords[0], plot.coords[plot.coords.length - 1])) {
+      plot.coords = plot.coords.slice(0, -1);
+      fillFormFromPlot(plot);
+    }
 
     const coords = plot.coords || [];
     const valid = coords.filter(c => isFiniteNum(c.lat) && isFiniteNum(c.lng));

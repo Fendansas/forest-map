@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Мастер леса — схема насаждений</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" crossorigin="" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'">
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
   <header class="app-header">
@@ -88,7 +88,7 @@
               <button id="btn-cancel-paste" class="btn btn-ghost btn-small" type="button">Отмена</button>
             </div>
           </div>
-          <p class="muted small">Формат: десятичные градусы, например <code>53.728264, 24.161932</code>. Минимум 3 точки; порядок — по обходу участка (без самопересечений). Вершины активного участка можно перетаскивать мышкой прямо на карте.</p>
+          <p class="muted small">Формат: десятичные градусы, например <code>53.728264, 24.161932</code>. Минимум 3 точки; порядок — по обходу участка (без самопересечений). Контур замыкается автоматически: последняя точка соединяется с первой (повторять первую точку в конце не нужно — если повторите, дубликат уберётся сам). Вершины активного участка можно перетаскивать мышкой прямо на карте.</p>
         </div>
 
         <div class="coords-block">
@@ -179,10 +179,10 @@
       document.write('<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""><\/script>');
     }
   </script>
-  <script src="species.js?v=5"></script>
-  <script src="layout.js?v=5"></script>
-  <script src="map.js?v=5"></script>
-  <script src="scheme.js?v=5"></script>
-  <script src="app.js?v=5"></script>
+  <script src="species.js?v=6"></script>
+  <script src="layout.js?v=6"></script>
+  <script src="map.js?v=6"></script>
+  <script src="scheme.js?v=6"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

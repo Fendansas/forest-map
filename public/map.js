@@ -111,7 +111,11 @@
       L.polyline(pts.map(p => [p.lat, p.lng]), { color: '#c0392b', weight: 2, dashArray: '5 4' }).addTo(pickLayer);
     }
     if (pts.length >= 3) {
-      L.polygon(pts.map(p => [p.lat, p.lng]), { color: '#c0392b', weight: 2, fill: false, dashArray: '5 4' }).addTo(pickLayer);
+      // Замкнутый контур: последняя точка соединяется с первой
+      L.polygon(pts.map(p => [p.lat, p.lng]), {
+        color: '#c0392b', weight: 2, dashArray: '5 4',
+        fill: true, fillColor: '#e74c3c', fillOpacity: 0.12
+      }).addTo(pickLayer);
     }
     pts.forEach((p, i) => {
       const canClose = i === 0 && pts.length >= 3;
