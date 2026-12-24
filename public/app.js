@@ -294,6 +294,7 @@
 
   let initialSyncDone = false;
   let localChangedDuringSync = false;
+  let localStateLoaded = false;
   let remoteTimer = null;
   let remoteSaving = false;
   let remoteDirty = false;
@@ -437,20 +438,20 @@
     const remoteTime = (remote && remote.updatedAt) || '';
 
     // Локальная копия новее облака (например, KV ещё не успел обновиться) — отправляем её.
-    if (remote && localTime && localTime > remoteTime && state.plots.length > 0) {
+    // Важно: это работает и для пустого списка участков (пользователь удалил все участки).
+    if (remote && localTime && localTime > remoteTime) {
       scheduleRemoteSave();
       return;
     }
 
     if (remote) {
       applyStateData(remote);
-      if (state.plots.length === 0) ensureInitialData();
       saveLocalOnly();
       renderAllUI(false);
       setSyncStatus('Данные загружены из облака', 'ok');
     } else {
       // Облако пустое или недоступно — пробуем отправить локальные данные.
-      if (state.plots.length === 0) ensureInitialData();
+      if (!localStateLoaded && state.plots.length === 0) ensureInitialData();
       saveLocalOnly();
       await pushRemoteState();
     }
@@ -1133,8 +1134,8 @@
       }
     }
 
-    loadLocalState();
-    ensureInitialData();
+    localStateLoaded = loadLocalState();
+    if (!localStateLoaded) ensureInitialData();
 
     fillFormFromPlot(getActivePlot());
     renderPlotsList();
