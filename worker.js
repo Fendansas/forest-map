@@ -272,7 +272,7 @@ export default {
     const assetResponse = await env.ASSETS.fetch(request);
     // Статику не кэшируем агрессивно, чтобы обновления подхватывались сразу
     const headers = new Headers(assetResponse.headers);
-    headers.set('Cache-Control', 'no-cache');
+    headers.set('Cache-Control', 'no-store');
     return new Response(assetResponse.body, {
       status: assetResponse.status,
       statusText: assetResponse.statusText,

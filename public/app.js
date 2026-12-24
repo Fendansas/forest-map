@@ -1065,35 +1065,40 @@
   }
 
   // ---------- Привязка событий ----------
+  function addListener(id, event, handler) {
+    const el = $(id);
+    if (el) el.addEventListener(event, handler);
+  }
+
   function bindEvents() {
-    $('btn-add-plot').addEventListener('click', addPlot);
-    $('btn-add-species').addEventListener('click', addSpeciesRow);
-    $('species-list').addEventListener('change', onSpeciesListChange);
-    $('species-list').addEventListener('input', onSpeciesListInput);
-    $('species-list').addEventListener('click', onSpeciesListClick);
-    $('btn-delete-plot').addEventListener('click', deleteActivePlot);
-    $('btn-calc').addEventListener('click', calculateAndDraw);
-    $('btn-pick-coords').addEventListener('click', startPickCoords);
-    $('btn-clear-coords').addEventListener('click', clearCoords);
-    $('btn-export').addEventListener('click', exportJSON);
-    $('btn-logout').addEventListener('click', () => {
+    addListener('btn-add-plot', 'click', addPlot);
+    addListener('btn-add-species', 'click', addSpeciesRow);
+    addListener('species-list', 'change', onSpeciesListChange);
+    addListener('species-list', 'input', onSpeciesListInput);
+    addListener('species-list', 'click', onSpeciesListClick);
+    addListener('btn-delete-plot', 'click', deleteActivePlot);
+    addListener('btn-calc', 'click', calculateAndDraw);
+    addListener('btn-pick-coords', 'click', startPickCoords);
+    addListener('btn-clear-coords', 'click', clearCoords);
+    addListener('btn-export', 'click', exportJSON);
+    addListener('btn-logout', 'click', () => {
       window.location.href = '/api/logout';
     });
-    $('btn-print').addEventListener('click', () => {
+    addListener('btn-print', 'click', () => {
       collectFormAndSave();
       refreshScheme();
       window.print();
     });
-    $('input-import').addEventListener('change', (e) => {
+    addListener('input-import', 'change', (e) => {
       const file = e.target.files && e.target.files[0];
       importJSON(file);
       e.target.value = '';
     });
-    $('btn-scheme-refresh').addEventListener('click', () => {
+    addListener('btn-scheme-refresh', 'click', () => {
       collectFormAndSave();
       refreshScheme();
     });
-    $('scheme-plot-select').addEventListener('change', refreshScheme);
+    addListener('scheme-plot-select', 'change', refreshScheme);
 
     // Дослать несохранённые изменения при закрытии/уходе со страницы
     window.addEventListener('pagehide', () => {
@@ -1111,6 +1116,7 @@
     ];
     inputs.forEach(id => {
       const el = $(id);
+      if (!el) return;
       el.addEventListener('change', () => {
         collectFormAndSave();
         // при изменении координат обновим контур на карте
@@ -1121,6 +1127,7 @@
 
   // ---------- Старт ----------
   function init() {
+    bindEvents();
     const hasLeaflet = typeof window.L !== 'undefined';
     if (hasLeaflet) {
       window.MapView.initMap();
@@ -1150,7 +1157,6 @@
     }
 
     refreshScheme();
-    bindEvents();
     syncWithRemote();
 
     if (hasLeaflet) {
