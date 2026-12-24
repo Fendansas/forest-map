@@ -13,8 +13,8 @@
   let onMapClick = null;
 
   function initMap() {
-    // По умолчанию открываем обзор Гродненской области
-    map = L.map('map', { zoomControl: true }).setView([53.5, 24.85], 8);
+    // По умолчанию открываем озёра Гродненской области (озеро Рыбница, координаты пользователя)
+    map = L.map('map', { zoomControl: true }).setView([53.728264, 24.161932], 13);
 
     const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
