@@ -56,7 +56,7 @@
   let remoteTimer = null;
   let remoteSaving = false;
   let remoteDirty = false;
-  const API_URL = 'https://forest-api.fendansas.workers.dev/db';
+  const API_URL = '/api/db';
   const REMOTE_DEBOUNCE_MS = 800;
 
   function setSyncStatus(text, cls) {
@@ -112,6 +112,12 @@
         keepalive: true
       });
       const data = await res.json().catch(() => null);
+      if (res.status === 401) {
+        remoteSaving = false;
+        setSyncStatus('Сессия истекла — перенаправление на вход…', 'err');
+        setTimeout(() => { window.location.href = '/'; }, 800);
+        return;
+      }
       ok = res.ok && !!data && data.ok === true;
     } catch (e) {
       console.warn('Не удалось сохранить в облако', e);
@@ -718,6 +724,9 @@
     $('btn-pick-coords').addEventListener('click', startPickCoords);
     $('btn-clear-coords').addEventListener('click', clearCoords);
     $('btn-export').addEventListener('click', exportJSON);
+    $('btn-logout').addEventListener('click', () => {
+      window.location.href = '/api/logout';
+    });
     $('btn-print').addEventListener('click', () => {
       collectFormAndSave();
       refreshScheme();
