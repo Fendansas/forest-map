@@ -210,7 +210,7 @@ async function handleDb(request, env) {
     if (!parsed || !Array.isArray(parsed.plots)) {
       return json({ error: 'Expected object with plots array' }, 400);
     }
-    await env.DB.put('state', JSON.stringify(parsed));
+    await env.DB.put('state', body);
     return json({ ok: true });
   }
 
