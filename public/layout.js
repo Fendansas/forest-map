@@ -111,6 +111,61 @@
     return segments;
   }
 
+  function orient(a, b, c) {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  }
+
+  function onSegment(a, b, p) {
+    const eps = 1e-7;
+    return p.x >= Math.min(a.x, b.x) - eps && p.x <= Math.max(a.x, b.x) + eps &&
+      p.y >= Math.min(a.y, b.y) - eps && p.y <= Math.max(a.y, b.y) + eps;
+  }
+
+  function segmentsIntersect(a, b, c, d) {
+    const eps = 1e-9;
+    const d1 = orient(c, d, a);
+    const d2 = orient(c, d, b);
+    const d3 = orient(a, b, c);
+    const d4 = orient(a, b, d);
+    if (((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) &&
+        ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))) {
+      return true;
+    }
+    if (Math.abs(d1) <= eps && onSegment(c, d, a)) return true;
+    if (Math.abs(d2) <= eps && onSegment(c, d, b)) return true;
+    if (Math.abs(d3) <= eps && onSegment(a, b, c)) return true;
+    if (Math.abs(d4) <= eps && onSegment(a, b, d)) return true;
+    return false;
+  }
+
+  // Простой многоугольник: >= 3 точек, без совпадающих соседних вершин и самопересечений.
+  function isSimplePolygon(latlngPoints) {
+    if (!Array.isArray(latlngPoints) || latlngPoints.length < 3) return false;
+    for (const p of latlngPoints) {
+      if (!p || typeof p.lat !== 'number' || typeof p.lng !== 'number' || !Number.isFinite(p.lat) || !Number.isFinite(p.lng)) return false;
+    }
+    const origin = getOrigin(latlngPoints);
+    const pts = latlngPoints.map(p => toLocalMeters(p, origin));
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      if (len(sub(b, a)) < 1e-4) return false; // совпадающие соседние точки
+    }
+    for (let i = 0; i < n; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      for (let j = i + 1; j < n; j++) {
+        const c = pts[j];
+        const d = pts[(j + 1) % n];
+        // пропускаем смежные рёбра (имеют общую вершину)
+        if (j === i || (j + 1) % n === i || (i + 1) % n === j) continue;
+        if (segmentsIntersect(a, b, c, d)) return false;
+      }
+    }
+    return true;
+  }
+
   // Список пород участка: у каждой породы задана либо доля (share), либо количество (count)
   function normalizeSpeciesList(plot) {
     const raw = plot && Array.isArray(plot.speciesList) ? plot.speciesList : [];
@@ -292,16 +347,20 @@
   }
 
   function computePlanting(plot) {
-    const coords = (plot.coords || []).filter(p => isFiniteNum(p.lat) && isFiniteNum(p.lng));
-    if (coords.length !== 4) {
-      return { error: 'Нужно задать 4 координаты участка.', trees: [], rowsCount: 0, drivesCount: 0, areaM2: 0, treeCount: 0, speciesStats: [], species: [] };
+    const rawCoords = Array.isArray(plot.coords) ? plot.coords : [];
+    const coords = rawCoords.filter(p => p && isFiniteNum(p.lat) && isFiniteNum(p.lng));
+    if (coords.length < 3 || coords.length !== rawCoords.length) {
+      return { error: 'Нужно задать минимум 3 точки контура, у всех точек должны быть широта и долгота.', trees: [], rowsCount: 0, drivesCount: 0, areaM2: 0, treeCount: 0, speciesStats: [], species: [] };
+    }
+    if (!isSimplePolygon(coords)) {
+      return { error: 'Контур участка самопересекается или соседние точки совпадают — проверьте порядок и координаты точек.', trees: [], rowsCount: 0, drivesCount: 0, areaM2: 0, treeCount: 0, speciesStats: [], species: [] };
     }
 
     const spacingInRow = positiveNum(plot.spacingInRow, 0);
     const spacingBetweenRows = positiveNum(plot.spacingBetweenRows, 0);
     const driveWidth = nonNegativeNum(plot.driveWidth, 0);
     const driveEvery = Math.max(0, Math.floor(nonNegativeNum(plot.driveEvery, 0)));
-    const sideIndex = Math.max(0, Math.min(3, Math.floor(nonNegativeNum(plot.rowDirection, 0))));
+    const n = coords.length;
 
     if (spacingInRow <= 0 || spacingBetweenRows <= 0) {
       return { error: 'Шаг посадки и шаг между рядами должны быть больше 0.', trees: [], rowsCount: 0, drivesCount: 0, areaM2: polygonAreaM2(coords), treeCount: 0, speciesStats: [], species: [] };
@@ -315,12 +374,24 @@
       return { error: 'Площадь участка слишком мала или точки заданы некорректно.', trees: [], rowsCount: 0, drivesCount: 0, areaM2, treeCount: 0, speciesStats: [], species: [] };
     }
 
+    // Направление рядов: -1 (или не задано) — вдоль самой длинной стороны, иначе номер стороны
+    let sideIndex = Number(plot.rowDirection);
+    if (!Number.isFinite(sideIndex) || sideIndex < 0) {
+      let bestLen = -1;
+      sideIndex = 0;
+      for (let i = 0; i < n; i++) {
+        const l = len(sub(poly[(i + 1) % n], poly[i]));
+        if (l > bestLen) { bestLen = l; sideIndex = i; }
+      }
+    }
+    sideIndex = Math.floor(sideIndex) % n;
+
     const a = poly[sideIndex];
-    const b = poly[(sideIndex + 1) % 4];
+    const b = poly[(sideIndex + 1) % n];
     let dir = norm(sub(b, a));
     if (len(sub(b, a)) < 1e-6) {
-      const a2 = poly[(sideIndex + 1) % 4];
-      const b2 = poly[(sideIndex + 2) % 4];
+      const a2 = poly[(sideIndex + 1) % n];
+      const b2 = poly[(sideIndex + 2) % n];
       dir = norm(sub(b2, a2));
     }
     const prp = perp(dir);
@@ -476,6 +547,7 @@
     polygonAreaM2,
     computePlanting,
     normalizeSpeciesList,
+    isSimplePolygon,
     formatAreaHa
   };
 })(window);

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Мастер леса — схема насаждений</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" crossorigin="" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'">
-  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
   <header class="app-header">
@@ -28,7 +28,7 @@
     <section class="map-panel">
       <div class="panel-title-row">
         <h2>Карта</h2>
-        <div class="map-hint" id="map-hint">Подсказка: выберите участок и нажмите «Указать точки на карте», затем кликните 4 точки.</div>
+        <div class="map-hint" id="map-hint">Подсказка: выберите участок и нажмите «Указать точки на карте», затем кликните точки контура (минимум 3).</div>
       </div>
       <div id="map"></div>
       <div class="map-legend">
@@ -61,49 +61,34 @@
           <label class="field">
             <span>Ориентация рядов</span>
             <select id="row-direction">
-              <option value="0">Параллельно стороне 1–2</option>
-              <option value="1">Параллельно стороне 2–3</option>
-              <option value="2">Параллельно стороне 3–4</option>
-              <option value="3">Параллельно стороне 4–1</option>
+              <option value="-1">Авто (по длинной стороне)</option>
             </select>
           </label>
         </div>
 
         <div class="coords-block">
           <div class="coords-header">
-            <h3>Координаты (широта, долгота)</h3>
+            <h3>Координаты контура (широта, долгота)</h3>
             <div class="coords-actions">
-              <button id="btn-pick-coords" class="btn btn-secondary btn-small">Указать точки на карте</button>
-              <button id="btn-clear-coords" class="btn btn-ghost btn-small">Очистить</button>
+              <button id="btn-add-point" class="btn btn-secondary btn-small" type="button" title="Добавить точку в контур">+ Точка</button>
+              <button id="btn-pick-coords" class="btn btn-secondary btn-small" type="button">Указать точки на карте</button>
+              <button id="btn-finish-pick" class="btn btn-primary btn-small" type="button" hidden>Завершить выбор</button>
+              <button id="btn-undo-pick" class="btn btn-ghost btn-small" type="button" hidden>Убрать точку</button>
+              <button id="btn-paste-coords" class="btn btn-ghost btn-small" type="button" title="Вставить координаты списком">Вставить списком</button>
+              <button id="btn-clear-coords" class="btn btn-ghost btn-small" type="button">Очистить</button>
             </div>
           </div>
-          <div class="coords-grid">
-            <label class="field coord-field"><span>Точка 1</span>
-              <div class="coord-pair">
-                <input type="number" step="any" id="p1lat" placeholder="Широта">
-                <input type="number" step="any" id="p1lng" placeholder="Долгота">
-              </div>
+          <div id="coords-list" class="coords-list"></div>
+          <div id="paste-coords-panel" class="paste-panel" hidden>
+            <label class="field"><span>Координаты: по точке в строке — «широта, долгота»</span>
+              <textarea id="paste-coords-text" rows="4" placeholder="53.728264, 24.161932&#10;53.728100, 24.165932&#10;53.726264, 24.165000"></textarea>
             </label>
-            <label class="field coord-field"><span>Точка 2</span>
-              <div class="coord-pair">
-                <input type="number" step="any" id="p2lat" placeholder="Широта">
-                <input type="number" step="any" id="p2lng" placeholder="Долгота">
-              </div>
-            </label>
-            <label class="field coord-field"><span>Точка 3</span>
-              <div class="coord-pair">
-                <input type="number" step="any" id="p3lat" placeholder="Широта">
-                <input type="number" step="any" id="p3lng" placeholder="Долгота">
-              </div>
-            </label>
-            <label class="field coord-field"><span>Точка 4</span>
-              <div class="coord-pair">
-                <input type="number" step="any" id="p4lat" placeholder="Широта">
-                <input type="number" step="any" id="p4lng" placeholder="Долгота">
-              </div>
-            </label>
+            <div class="actions-row">
+              <button id="btn-apply-paste" class="btn btn-primary btn-small" type="button">Применить</button>
+              <button id="btn-cancel-paste" class="btn btn-ghost btn-small" type="button">Отмена</button>
+            </div>
           </div>
-          <p class="muted small">Формат: десятичные градусы, например <code>53.902284, 27.561831</code>. Порядок точек — по обходу участка.</p>
+          <p class="muted small">Формат: десятичные градусы, например <code>53.728264, 24.161932</code>. Минимум 3 точки; порядок — по обходу участка (без самопересечений). Вершины активного участка можно перетаскивать мышкой прямо на карте.</p>
         </div>
 
         <div class="coords-block">
@@ -194,10 +179,10 @@
       document.write('<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""><\/script>');
     }
   </script>
-  <script src="species.js?v=4"></script>
-  <script src="layout.js?v=4"></script>
-  <script src="map.js?v=4"></script>
-  <script src="scheme.js?v=4"></script>
-  <script src="app.js?v=4"></script>
+  <script src="species.js?v=5"></script>
+  <script src="layout.js?v=5"></script>
+  <script src="map.js?v=5"></script>
+  <script src="scheme.js?v=5"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

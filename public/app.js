@@ -468,7 +468,7 @@
         { lat: null, lng: null },
         { lat: null, lng: null }
       ],
-      rowDirection: 0,
+      rowDirection: -1,
       species: 'Сосна обыкновенная',
       height: 25,
       diameter: 24,
@@ -502,17 +502,207 @@
     state.activePlotId = demo.id;
   }
 
+  // ---------- Координаты контура ----------
+  function updateRowDirectionOptions(plot) {
+    const sel = $('row-direction');
+    if (!sel) return;
+    const n = plot && Array.isArray(plot.coords) && plot.coords.length >= 3 ? plot.coords.length : 4;
+    let current = plot ? Number(plot.rowDirection) : -1;
+    if (!Number.isFinite(current) || current < 0 || current >= n) current = -1;
+    let html = '<option value="-1">Авто (по длинной стороне)</option>';
+    for (let i = 0; i < n; i++) {
+      html += `<option value="${i}">Параллельно стороне ${i + 1}–${(i + 1) % n + 1}</option>`;
+    }
+    sel.innerHTML = html;
+    sel.value = String(current);
+    if (plot) plot.rowDirection = current;
+  }
+
+  function renderCoordsEditor(plot) {
+    const container = $('coords-list');
+    if (!container) return;
+    if (!plot) {
+      container.innerHTML = '<div class="muted small">Сначала выберите участок.</div>';
+      updateRowDirectionOptions(null);
+      return;
+    }
+    if (!Array.isArray(plot.coords) || plot.coords.length === 0) {
+      plot.coords = [{ lat: null, lng: null }, { lat: null, lng: null }, { lat: null, lng: null }, { lat: null, lng: null }];
+    }
+    container.innerHTML = plot.coords.map((c, i) => {
+      const lat = c && c.lat !== null && c.lat !== undefined ? c.lat : '';
+      const lng = c && c.lng !== null && c.lng !== undefined ? c.lng : '';
+      return `<div class="coord-row" data-index="${i}">
+        <span class="coord-num">${i + 1}</span>
+        <input type="number" step="any" class="p-lat" placeholder="Широта" value="${lat === '' ? '' : escapeHtml(String(lat))}">
+        <input type="number" step="any" class="p-lng" placeholder="Долгота" value="${lng === '' ? '' : escapeHtml(String(lng))}">
+        <button type="button" class="btn btn-ghost btn-small point-remove" title="Удалить точку">✕</button>
+      </div>`;
+    }).join('');
+    updateRowDirectionOptions(plot);
+  }
+
+  function readCoordsFromForm(plot) {
+    if (!plot) return;
+    const rows = document.querySelectorAll('#coords-list .coord-row');
+    if (!rows.length) return;
+    plot.coords = Array.from(rows).map(row => ({
+      lat: readNumInput(row.querySelector('input.p-lat')),
+      lng: readNumInput(row.querySelector('input.p-lng'))
+    }));
+  }
+
+  function resetPlotCalculation(plot) {
+    if (!plot) return;
+    plot.trees = [];
+    plot.treeCount = 0;
+    plot.rowsCount = 0;
+    plot.drivesCount = 0;
+    plot.speciesStats = [];
+    const valid = (plot.coords || []).filter(c => isFiniteNum(c.lat) && isFiniteNum(c.lng));
+    plot.areaM2 = valid.length >= 3 ? window.Layout.polygonAreaM2(valid) : 0;
+  }
+
+  function onCoordsListChange(e) {
+    const row = e.target.closest('.coord-row');
+    if (!row) return;
+    const plot = getActivePlot();
+    if (!plot) return;
+    readCoordsFromForm(plot);
+    resetPlotCalculation(plot);
+    saveState();
+    renderPlotsList();
+    renderResults(plot);
+    renderSummary();
+    refreshMap();
+    refreshScheme();
+    showStatus('Координаты изменены. Нажмите «Рассчитать и нарисовать» для пересчёта.', 'ok');
+  }
+
+  function onCoordsListClick(e) {
+    const btn = e.target.closest('.point-remove');
+    if (!btn) return;
+    const plot = getActivePlot();
+    if (!plot) return;
+    readCoordsFromForm(plot);
+    if (plot.coords.length <= 3) {
+      showStatus('В контуре должно быть минимум 3 точки.', 'warn');
+      return;
+    }
+    const row = btn.closest('.coord-row');
+    const idx = Number(row && row.getAttribute('data-index'));
+    if (!Number.isInteger(idx) || idx < 0 || idx >= plot.coords.length) return;
+    plot.coords.splice(idx, 1);
+    resetPlotCalculation(plot);
+    renderCoordsEditor(plot);
+    saveState();
+    renderPlotsList();
+    renderResults(plot);
+    renderSummary();
+    refreshMap();
+    refreshScheme();
+    showStatus('Точка удалена. Осталось точек: ' + plot.coords.length + '.', 'ok');
+  }
+
+  function addCoordPoint() {
+    const plot = getActivePlot();
+    if (!plot) { showStatus('Сначала добавьте участок.', 'warn'); return; }
+    readCoordsFromForm(plot);
+    plot.coords.push({ lat: null, lng: null });
+    resetPlotCalculation(plot);
+    renderCoordsEditor(plot);
+    saveState();
+    renderPlotsList();
+    renderResults(plot);
+    renderSummary();
+    refreshMap();
+    refreshScheme();
+    showStatus('Добавлена точка ' + plot.coords.length + '. Заполните её координаты или укажите точки на карте.', 'ok');
+  }
+
+  function togglePastePanel() {
+    const panel = $('paste-coords-panel');
+    if (!panel) return;
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden) {
+      const ta = $('paste-coords-text');
+      if (ta) ta.focus();
+    }
+  }
+
+  function parseCoordsText(text) {
+    const points = [];
+    const lines = String(text || '').split(/\r?\n/);
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) continue;
+      const parts = line.split(/[;,\s]+/).map(x => x.trim()).filter(Boolean);
+      if (parts.length < 2) continue;
+      const lat = Number(parts[0].replace(',', '.'));
+      const lng = Number(parts[1].replace(',', '.'));
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
+      points.push({ lat: roundCoord(lat), lng: roundCoord(lng) });
+    }
+    return points;
+  }
+
+  function applyPastedCoords() {
+    const plot = getActivePlot();
+    if (!plot) { showStatus('Сначала добавьте участок.', 'warn'); return; }
+    const ta = $('paste-coords-text');
+    const points = parseCoordsText(ta ? ta.value : '');
+    if (points.length < 3) {
+      showStatus('Нужно минимум 3 строки вида «широта, долгота» (десятичные градусы через точку).', 'err');
+      return;
+    }
+    plot.coords = points;
+    resetPlotCalculation(plot);
+    fillFormFromPlot(plot);
+    const panel = $('paste-coords-panel');
+    if (panel) panel.hidden = true;
+    saveState();
+    renderPlotsList();
+    renderResults(plot);
+    renderSummary();
+    refreshMap();
+    if (window.MapView) window.MapView.focusPlot(plot);
+    refreshScheme();
+    showStatus('Загружено точек: ' + points.length + '. Нажмите «Рассчитать и нарисовать».', 'ok');
+  }
+
+  function setPickButtonsVisible(visible) {
+    const fin = $('btn-finish-pick');
+    const undo = $('btn-undo-pick');
+    if (fin) fin.hidden = !visible;
+    if (undo) undo.hidden = !visible;
+  }
+
+  function undoPickPoint() {
+    if (!window.MapView) return;
+    const count = window.MapView.undoPick();
+    if (count < 3) {
+      showStatus('Режим выбора точек: выбрано ' + count + ' (нужно минимум 3).', 'warn');
+    } else {
+      showStatus('Режим выбора точек: выбрано ' + count + '.', 'warn');
+    }
+  }
+
+  function finishPickPoints() {
+    if (!window.MapView) return;
+    const ok = window.MapView.finishPick();
+    if (!ok) {
+      showStatus('Нужно выбрать минимум 3 точки контура.', 'warn');
+    }
+  }
+
   // ---------- Форма ----------
   function readFormToPlot(plot) {
     if (!plot) return;
     plot.name = strVal('plot-name') || 'Без названия';
-    plot.rowDirection = parseInt($('row-direction').value, 10) || 0;
-    plot.coords = [
-      { lat: numVal('p1lat'), lng: numVal('p1lng') },
-      { lat: numVal('p2lat'), lng: numVal('p2lng') },
-      { lat: numVal('p3lat'), lng: numVal('p3lng') },
-      { lat: numVal('p4lat'), lng: numVal('p4lng') }
-    ];
+    const rd = parseInt($('row-direction').value, 10);
+    plot.rowDirection = Number.isFinite(rd) ? rd : -1;
+    readCoordsFromForm(plot);
     readSpeciesFromForm(plot);
     plot.spacingInRow = numVal('spacing-in-row');
     plot.spacingBetweenRows = numVal('spacing-between-rows');
@@ -523,8 +713,7 @@
   function fillFormFromPlot(plot) {
     if (!plot) {
       setVal('plot-name', '');
-      setVal('row-direction', '0');
-      ['p1lat','p1lng','p2lat','p2lng','p3lat','p3lng','p4lat','p4lng'].forEach(id => setVal(id, ''));
+      renderCoordsEditor(null);
       renderSpeciesEditor(null);
       setVal('spacing-in-row', '');
       setVal('spacing-between-rows', '');
@@ -534,12 +723,7 @@
       return;
     }
     setVal('plot-name', plot.name);
-    setVal('row-direction', String(plot.rowDirection ?? 0));
-    const c = plot.coords || [];
-    setVal('p1lat', c[0] && c[0].lat); setVal('p1lng', c[0] && c[0].lng);
-    setVal('p2lat', c[1] && c[1].lat); setVal('p2lng', c[1] && c[1].lng);
-    setVal('p3lat', c[2] && c[2].lat); setVal('p3lng', c[2] && c[2].lng);
-    setVal('p4lat', c[3] && c[3].lat); setVal('p4lng', c[3] && c[3].lng);
+    renderCoordsEditor(plot);
     renderSpeciesEditor(plot);
     setVal('spacing-in-row', plot.spacingInRow);
     setVal('spacing-between-rows', plot.spacingBetweenRows);
@@ -575,7 +759,11 @@
           <div class="plot-item-name">${escapeHtml(plot.name || 'Без названия')}</div>
           <div class="plot-item-meta">${escapeHtml(meta.join(' · ') || 'не рассчитан')}</div>
         </div>
-        <div class="plot-item-meta">${plot.coords && plot.coords.filter(c=>isFiniteNum(c.lat)&&isFiniteNum(c.lng)).length === 4 ? '4 точки' : 'нет координат'}</div>
+        <div class="plot-item-meta">${(() => {
+          const total = Array.isArray(plot.coords) ? plot.coords.length : 0;
+          const valid = Array.isArray(plot.coords) ? plot.coords.filter(c => isFiniteNum(c.lat) && isFiniteNum(c.lng)).length : 0;
+          return (total >= 3 && valid === total) ? (total + ' точ.') : 'нет координат';
+        })()}</div>
       </div>`;
     }).join('');
 
@@ -687,12 +875,7 @@
         if (!Array.isArray(plot.coords)) plot.coords = [{lat:null,lng:null},{lat:null,lng:null},{lat:null,lng:null},{lat:null,lng:null}];
         plot.coords[pointIndex] = { lat: roundCoord(latlng.lat), lng: roundCoord(latlng.lng) };
         // при ручном перемещении сбрасываем старый расчёт деревьев, чтобы не было путаницы
-        plot.trees = [];
-        plot.treeCount = 0;
-        plot.rowsCount = 0;
-        plot.drivesCount = 0;
-        plot.speciesStats = [];
-        plot.areaM2 = window.Layout.polygonAreaM2(plot.coords.filter(c => isFiniteNum(c.lat) && isFiniteNum(c.lng)));
+        resetPlotCalculation(plot);
 
         if (state.activePlotId === plotId) {
           fillFormFromPlot(plot);
@@ -702,6 +885,7 @@
         renderPlotsList();
         renderSummary();
         refreshMap();
+        refreshScheme();
         showStatus('Точка ' + (pointIndex + 1) + ' перемещена мышкой. Нажмите «Рассчитать и нарисовать» для пересчёта.', 'ok');
       }
     });
@@ -792,8 +976,15 @@
 
     const coords = plot.coords || [];
     const valid = coords.filter(c => isFiniteNum(c.lat) && isFiniteNum(c.lng));
-    if (valid.length !== 4) {
-      showStatus('Нужно указать все 4 координаты (широта и долгота).', 'err');
+    if (coords.length < 3 || valid.length !== coords.length) {
+      showStatus('Нужно указать минимум 3 точки контура, у всех точек должны быть широта и долгота.', 'err');
+      saveState();
+      renderPlotsList();
+      refreshMap();
+      return;
+    }
+    if (!window.Layout.isSimplePolygon(valid)) {
+      showStatus('Контур участка самопересекается или соседние точки совпадают — проверьте порядок и координаты точек.', 'err');
       saveState();
       renderPlotsList();
       refreshMap();
@@ -875,32 +1066,40 @@
       return;
     }
     if (typeof window.L === 'undefined') {
-      showStatus('Карта недоступна (Leaflet не загружен). Введите координаты вручную в поля ниже.', 'warn');
+      showStatus('Карта недоступна (Leaflet не загружен). Введите координаты вручную или вставьте списком.', 'warn');
       return;
     }
     readFormToPlot(plot);
     saveState();
 
-    showStatus('Режим выбора точек: кликните на карте 4 точки по обходу участка (1/4).', 'warn');
-    $('map-hint').textContent = 'Кликните на карте точку 1 из 4...';
+    setPickButtonsVisible(true);
+    $('map-hint').textContent = 'Кликните на карте первую точку контура...';
+    showStatus('Режим выбора точек: кликайте точки по обходу участка (минимум 3). Двойной клик или «Завершить выбор» — закончить.', 'warn');
 
     window.MapView.setPickMode(true, {
       onProgress: function (count) {
-        if (count < 4) {
-          $('map-hint').textContent = 'Кликните на карте точку ' + (count + 1) + ' из 4...';
-          showStatus('Режим выбора точек: выбрано ' + count + ' из 4.', 'warn');
+        if (count === 0) {
+          $('map-hint').textContent = 'Кликните на карте первую точку контура...';
+        } else {
+          $('map-hint').textContent = 'Точек выбрано: ' + count + '. Кликните следующую; двойной клик или «Завершить выбор» — закончить (минимум 3).';
         }
+        showStatus('Режим выбора точек: выбрано ' + count + (count < 3 ? ' (нужно минимум 3).' : '.'), 'warn');
       },
       onComplete: function (points) {
         const p = getActivePlot();
         if (!p) return;
         p.coords = points.map(pt => ({ lat: roundCoord(pt.lat), lng: roundCoord(pt.lng) }));
+        resetPlotCalculation(p);
+        setPickButtonsVisible(false);
         fillFormFromPlot(p);
         saveState();
         renderPlotsList();
+        renderResults(p);
+        renderSummary();
         refreshMap();
-        $('map-hint').textContent = '4 точки выбраны. Проверьте координаты и нажмите «Рассчитать и нарисовать».';
-        showStatus('Координаты 4 точек заполнены. Нажмите «Рассчитать и нарисовать».', 'ok');
+        refreshScheme();
+        $('map-hint').textContent = 'Точек выбрано: ' + points.length + '. Проверьте контур и нажмите «Рассчитать и нарисовать».';
+        showStatus('Координаты ' + points.length + ' точек заполнены. Нажмите «Рассчитать и нарисовать».', 'ok');
       }
     });
   }
@@ -916,13 +1115,14 @@
       { lat: null, lng: null }, { lat: null, lng: null },
       { lat: null, lng: null }, { lat: null, lng: null }
     ];
-    plot.trees = [];
-    plot.treeCount = 0; plot.rowsCount = 0; plot.drivesCount = 0; plot.areaM2 = 0; plot.speciesStats = [];
+    resetPlotCalculation(plot);
+    setPickButtonsVisible(false);
     window.MapView.clearPick();
     fillFormFromPlot(plot);
     saveState();
     renderPlotsList();
     renderResults(plot);
+    renderSummary();
     refreshMap();
     refreshScheme();
     showStatus('Координаты очищены.', 'ok');
@@ -988,7 +1188,8 @@
     const plot = createPlot(p.name || 'Участок');
     plot.id = p.id || plot.id;
     plot.name = p.name || plot.name;
-    plot.rowDirection = Number.isFinite(Number(p.rowDirection)) ? Number(p.rowDirection) : 0;
+    const rd = (p.rowDirection === null || p.rowDirection === undefined || p.rowDirection === '') ? NaN : Number(p.rowDirection);
+    plot.rowDirection = Number.isFinite(rd) ? rd : -1;
 
     let spList = [];
     if (Array.isArray(p.speciesList)) {
@@ -1049,10 +1250,10 @@
     } else {
       plot.speciesStats = [];
     }
-    if (Array.isArray(p.coords) && p.coords.length === 4) {
+    if (Array.isArray(p.coords) && p.coords.length >= 3) {
       plot.coords = p.coords.map(c => ({
-        lat: toNumOrNull(c.lat),
-        lng: toNumOrNull(c.lng)
+        lat: toNumOrNull(c && c.lat),
+        lng: toNumOrNull(c && c.lng)
       }));
     }
     return plot;
@@ -1079,6 +1280,14 @@
     addListener('btn-delete-plot', 'click', deleteActivePlot);
     addListener('btn-calc', 'click', calculateAndDraw);
     addListener('btn-pick-coords', 'click', startPickCoords);
+    addListener('btn-finish-pick', 'click', finishPickPoints);
+    addListener('btn-undo-pick', 'click', undoPickPoint);
+    addListener('btn-add-point', 'click', addCoordPoint);
+    addListener('btn-paste-coords', 'click', togglePastePanel);
+    addListener('btn-apply-paste', 'click', applyPastedCoords);
+    addListener('btn-cancel-paste', 'click', () => { const panel = $('paste-coords-panel'); if (panel) panel.hidden = true; });
+    addListener('coords-list', 'change', onCoordsListChange);
+    addListener('coords-list', 'click', onCoordsListClick);
     addListener('btn-clear-coords', 'click', clearCoords);
     addListener('btn-export', 'click', exportJSON);
     addListener('btn-logout', 'click', () => {
@@ -1111,7 +1320,7 @@
 
     // Автосохранение при изменении полей
     const inputs = [
-      'plot-name','row-direction','p1lat','p1lng','p2lat','p2lng','p3lat','p3lng','p4lat','p4lng',
+      'plot-name','row-direction',
       'spacing-in-row','spacing-between-rows','drive-width','drive-every'
     ];
     inputs.forEach(id => {

@@ -287,3 +287,31 @@ code { background: #f2f5f1; padding: 1px 4px; border-radius: 4px; font-size: 11p
   .species-row .sp-name { grid-column: 1 / -1; }
   .species-row .sp-remove { justify-self: start; }
 }
+
+/* Контур участка: произвольное число точек */
+.coords-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; max-height: 260px; overflow: auto; }
+.coord-row {
+  display: grid;
+  grid-template-columns: 26px 1fr 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+.coord-row .coord-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 50%;
+  background: #e8f3e6; color: #244a28; font-size: 11px; font-weight: 700;
+}
+.coord-row input {
+  width: 100%; padding: 7px 9px; border: 1px solid #cfdccc; border-radius: 6px;
+  font-size: 13px; color: var(--ink); background: #fff;
+}
+.coord-row input:focus { outline: none; border-color: #6fa46f; box-shadow: 0 0 0 3px rgba(47,125,50,0.08); }
+.coord-row .point-remove { padding: 5px 8px; }
+.paste-panel {
+  margin: 8px 0 10px; padding: 10px; border: 1px dashed #cfdccc; border-radius: 8px; background: #f8fbf6;
+}
+.paste-panel textarea {
+  width: 100%; padding: 8px 10px; border: 1px solid #cfdccc; border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; resize: vertical;
+}
+.paste-panel .actions-row { margin-top: 8px; }

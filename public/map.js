@@ -10,7 +10,8 @@
   let pickPoints = [];
   let onPickComplete = null;
   let onPickProgress = null;
-  let onMapClick = null;
+  let clickTimer = null;
+  let pendingClick = null;
 
   function initMap() {
     // По умолчанию открываем озёра Гродненской области (озеро Рыбница, координаты пользователя)
@@ -59,56 +60,120 @@
 
     map.on('click', function (e) {
       if (!pickMode) return;
-      addPickPoint(e.latlng);
+      if (clickTimer) {
+        // Второй клик подряд — двойной клик: добавляем отложенную точку и завершаем контур
+        clearTimeout(clickTimer);
+        clickTimer = null;
+        const p = pendingClick;
+        pendingClick = null;
+        if (p && pickPoints.length < 500) addPickPoint(p);
+        finishPick();
+        return;
+      }
+      pendingClick = e.latlng;
+      clickTimer = setTimeout(function () {
+        clickTimer = null;
+        const p = pendingClick;
+        pendingClick = null;
+        if (pickMode && p) addPickPoint(p);
+      }, 230);
     });
+  }
+
+  function stopClickTimer() {
+    if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+    pendingClick = null;
   }
 
   function setPickMode(on, opts) {
     if (!map) return;
+    stopClickTimer();
     pickMode = !!on;
     onPickComplete = (opts && opts.onComplete) || null;
     onPickProgress = (opts && opts.onProgress) || null;
     pickPoints = [];
     pickLayer.clearLayers();
+    if (map.doubleClickZoom) {
+      if (pickMode) map.doubleClickZoom.disable();
+      else map.doubleClickZoom.enable();
+    }
     const el = document.getElementById('map');
     if (el) el.style.cursor = pickMode ? 'crosshair' : '';
     if (pickMode && onPickProgress) onPickProgress(0);
   }
 
+  function redrawPick() {
+    if (!pickLayer) return;
+    pickLayer.clearLayers();
+    const pts = pickPoints;
+    if (!pts.length) return;
+    if (pts.length >= 2) {
+      L.polyline(pts.map(p => [p.lat, p.lng]), { color: '#c0392b', weight: 2, dashArray: '5 4' }).addTo(pickLayer);
+    }
+    if (pts.length >= 3) {
+      L.polygon(pts.map(p => [p.lat, p.lng]), { color: '#c0392b', weight: 2, fill: false, dashArray: '5 4' }).addTo(pickLayer);
+    }
+    pts.forEach((p, i) => {
+      const canClose = i === 0 && pts.length >= 3;
+      const marker = L.circleMarker([p.lat, p.lng], {
+        radius: canClose ? 8 : 6,
+        color: canClose ? '#1f6b24' : '#c0392b',
+        weight: 2,
+        fillColor: canClose ? '#4ea352' : '#e74c3c',
+        fillOpacity: 0.9,
+        bubblingMouseEvents: false
+      }).addTo(pickLayer);
+      marker.bindTooltip(String(i + 1) + (canClose ? ' — замкнуть' : ''), { permanent: true, direction: 'top', className: 'pick-label' });
+      if (canClose) {
+        marker.on('click', function (e) {
+          L.DomEvent.stopPropagation(e);
+          finishPick();
+        });
+      }
+    });
+  }
+
   function addPickPoint(latlng) {
-    if (pickPoints.length >= 4) return;
+    if (!pickMode) return;
+    if (pickPoints.length >= 500) return;
     pickPoints.push({ lat: latlng.lat, lng: latlng.lng });
-
-    L.circleMarker(latlng, {
-      radius: 6,
-      color: '#c0392b',
-      weight: 2,
-      fillColor: '#e74c3c',
-      fillOpacity: 0.9
-    }).addTo(pickLayer).bindTooltip(String(pickPoints.length), { permanent: true, direction: 'top', className: 'pick-label' });
-
-    if (pickPoints.length > 1) {
-      L.polyline(pickPoints.map(p => [p.lat, p.lng]), { color: '#c0392b', weight: 2, dashArray: '5 4' }).addTo(pickLayer);
-    }
-
+    redrawPick();
     if (onPickProgress) onPickProgress(pickPoints.length);
+  }
 
-    if (pickPoints.length === 4) {
-      // замыкаем
-      L.polygon(pickPoints.map(p => [p.lat, p.lng]), { color: '#c0392b', weight: 2, fill: false, dashArray: '5 4' }).addTo(pickLayer);
-      pickMode = false;
-      const el = document.getElementById('map');
-      if (el) el.style.cursor = '';
-      const pts = pickPoints.slice();
-      // оставим маркеры на мгновение, затем очистим (основной полигон отрисует renderPlots)
-      setTimeout(() => { pickLayer.clearLayers(); }, 800);
-      if (onPickComplete) onPickComplete(pts);
+  function undoPick() {
+    if (!pickMode) return 0;
+    stopClickTimer();
+    pickPoints.pop();
+    redrawPick();
+    if (onPickProgress) onPickProgress(pickPoints.length);
+    return pickPoints.length;
+  }
+
+  function finishPick() {
+    if (!pickMode) return false;
+    stopClickTimer();
+    if (pickPoints.length < 3) {
+      if (onPickProgress) onPickProgress(pickPoints.length);
+      return false;
     }
+    pickMode = false;
+    if (map && map.doubleClickZoom) map.doubleClickZoom.enable();
+    const el = document.getElementById('map');
+    if (el) el.style.cursor = '';
+    const pts = pickPoints.slice();
+    const cb = onPickComplete;
+    onPickComplete = null;
+    if (cb) cb(pts);
+    setTimeout(function () { if (!pickMode) pickLayer.clearLayers(); }, 800);
+    return true;
   }
 
   function clearPick() {
+    stopClickTimer();
     pickPoints = [];
     pickMode = false;
+    if (map && map.doubleClickZoom) map.doubleClickZoom.enable();
     if (pickLayer) pickLayer.clearLayers();
     const el = document.getElementById('map');
     if (el) el.style.cursor = '';
@@ -123,7 +188,7 @@
 
     plots.forEach(plot => {
       const coords = (plot.coords || []).filter(p => isFinite(p.lat) && isFinite(p.lng));
-      if (coords.length !== 4) return;
+      if (coords.length < 3) return;
 
       const latlngs = coords.map(p => [p.lat, p.lng]);
       const isActive = plot.id === activeId;
@@ -173,10 +238,9 @@
 
       // деревья
       if (Array.isArray(plot.trees) && plot.trees.length > 0) {
-        // Для производительности: при большом количестве используем canvas renderer через circleMarker
         const showTrees = isActive || plots.length === 1;
         if (showTrees) {
-          const limit = 6000; // защита от подвисания
+          const limit = 6000;
           const step = plot.trees.length > limit ? Math.ceil(plot.trees.length / limit) : 1;
           for (let i = 0; i < plot.trees.length; i += step) {
             const t = plot.trees[i];
@@ -216,7 +280,7 @@
     const bounds = [];
     plots.forEach(plot => {
       const coords = (plot.coords || []).filter(p => isFinite(p.lat) && isFinite(p.lng));
-      if (coords.length === 4) bounds.push(...coords.map(p => [p.lat, p.lng]));
+      if (coords.length >= 3) bounds.push(...coords.map(p => [p.lat, p.lng]));
     });
     if (bounds.length > 0) map.fitBounds(L.latLngBounds(bounds).pad(0.2));
   }
@@ -237,6 +301,9 @@
     initMap,
     setPickMode,
     clearPick,
+    addPickPoint,
+    undoPick,
+    finishPick,
     renderPlots,
     focusPlot,
     focusAll,

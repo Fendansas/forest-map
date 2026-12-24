@@ -8,8 +8,8 @@
       return;
     }
     const coords = (plot.coords || []).filter(p => isFinite(p.lat) && isFinite(p.lng));
-    if (coords.length !== 4) {
-      container.innerHTML = '<div class="scheme-empty">У участка нет 4 координат.</div>';
+    if (coords.length < 3) {
+      container.innerHTML = '<div class="scheme-empty">У участка нет координат (нужно минимум 3 точки).</div>';
       return;
     }
 
@@ -127,10 +127,24 @@
 
     // Направление рядов (стрелка)
     let dirArrow = '';
-    if (polySvg.length === 4) {
-      const sideIndex = Math.max(0, Math.min(3, Math.floor(Number(plot.rowDirection) || 0)));
+    if (polySvg.length >= 3) {
+      const nPts = polySvg.length;
+      let sideIndex = Number(plot.rowDirection);
+      if (!Number.isFinite(sideIndex) || sideIndex < 0) {
+        // авто — вдоль самой длинной стороны
+        let bestLen = -1;
+        sideIndex = 0;
+        for (let i = 0; i < nPts; i++) {
+          const a0 = polySvg[i];
+          const b0 = polySvg[(i + 1) % nPts];
+          const l = Math.hypot(b0.x - a0.x, b0.y - a0.y);
+          if (l > bestLen) { bestLen = l; sideIndex = i; }
+        }
+      } else {
+        sideIndex = Math.floor(sideIndex) % nPts;
+      }
       const a = polySvg[sideIndex];
-      const b = polySvg[(sideIndex + 1) % 4];
+      const b = polySvg[(sideIndex + 1) % nPts];
       const mx = (a.x + b.x) / 2;
       const my = (a.y + b.y) / 2;
       const vx = b.x - a.x;
@@ -138,7 +152,7 @@
       const vl = Math.sqrt(vx * vx + vy * vy) || 1;
       const ux = vx / vl;
       const uy = vy / vl;
-      const centroid = { x: polySvg.reduce((sum, p) => sum + p.x, 0) / 4, y: polySvg.reduce((sum, p) => sum + p.y, 0) / 4 };
+      const centroid = { x: polySvg.reduce((sum, p) => sum + p.x, 0) / nPts, y: polySvg.reduce((sum, p) => sum + p.y, 0) / nPts };
       let nx = -uy, ny = ux;
       const toCenter = { x: centroid.x - mx, y: centroid.y - my };
       if (nx * toCenter.x + ny * toCenter.y < 0) { nx = -nx; ny = -ny; }
