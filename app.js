@@ -51,8 +51,22 @@
     return state.plots.find(p => p.id === state.activePlotId) || null;
   }
 
-  // ---------- Хранилище ----------
-  function saveState() {
+  let initialSyncDone = false;
+  let localChangedDuringSync = false;
+  let remoteTimer = null;
+  let remoteSaving = false;
+  let remoteDirty = false;
+  const API_URL = 'https://forest-api.fendansas.workers.dev/db';
+  const REMOTE_DEBOUNCE_MS = 800;
+
+  function setSyncStatus(text, cls) {
+    const el = $('sync-status');
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'sync-status' + (cls ? ' ' + cls : '');
+  }
+
+  function saveLocalOnly() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {
@@ -60,18 +74,134 @@
     }
   }
 
-  function loadState() {
+  function saveState() {
+    state.updatedAt = new Date().toISOString();
+    saveLocalOnly();
+    if (!initialSyncDone) {
+      localChangedDuringSync = true;
+      return;
+    }
+    scheduleRemoteSave();
+  }
+
+  function scheduleRemoteSave() {
+    if (remoteTimer) clearTimeout(remoteTimer);
+    setSyncStatus('Сохранение в облако…', 'saving');
+    remoteTimer = setTimeout(pushRemoteState, REMOTE_DEBOUNCE_MS);
+  }
+
+  function makeRemotePayload() {
+    return {
+      version: 1,
+      updatedAt: state.updatedAt || new Date().toISOString(),
+      activePlotId: state.activePlotId,
+      plots: state.plots
+    };
+  }
+
+  async function pushRemoteState() {
+    if (remoteTimer) { clearTimeout(remoteTimer); remoteTimer = null; }
+    if (remoteSaving) { remoteDirty = true; return; }
+    remoteSaving = true;
+    let ok = false;
+    try {
+      const res = await fetch(API_URL, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(makeRemotePayload()),
+        keepalive: true
+      });
+      const data = await res.json().catch(() => null);
+      ok = res.ok && !!data && data.ok === true;
+    } catch (e) {
+      console.warn('Не удалось сохранить в облако', e);
+    }
+    remoteSaving = false;
+    if (ok) {
+      if (remoteDirty) {
+        remoteDirty = false;
+        scheduleRemoteSave();
+      } else {
+        setSyncStatus('Сохранено в облаке', 'ok');
+      }
+    } else {
+      setSyncStatus('Облако недоступно — данные сохранены в этом браузере', 'err');
+    }
+  }
+
+  async function fetchRemoteState() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(API_URL, { cache: 'no-store', signal: controller.signal });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data || !Array.isArray(data.plots)) return null;
+      return data;
+    } catch (e) {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function loadLocalState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return false;
       const data = JSON.parse(raw);
       if (!data || !Array.isArray(data.plots)) return false;
-      state.plots = data.plots;
-      state.activePlotId = data.activePlotId || (state.plots[0] && state.plots[0].id) || null;
+      state.plots = data.plots.map(normalizePlot).filter(Boolean);
+      state.activePlotId = data.activePlotId && state.plots.some(p => p.id === data.activePlotId)
+        ? data.activePlotId
+        : ((state.plots[0] && state.plots[0].id) || null);
+      state.updatedAt = data.updatedAt || '';
       return true;
     } catch (e) {
       console.warn('Не удалось загрузить localStorage', e);
       return false;
+    }
+  }
+
+  function applyStateData(data) {
+    state.plots = (data.plots || []).map(normalizePlot).filter(Boolean);
+    state.activePlotId = data.activePlotId && state.plots.some(p => p.id === data.activePlotId)
+      ? data.activePlotId
+      : ((state.plots[0] && state.plots[0].id) || null);
+    state.updatedAt = data.updatedAt || '';
+  }
+
+  async function syncWithRemote() {
+    setSyncStatus('Загрузка из облака…', 'saving');
+    const remote = await fetchRemoteState();
+    initialSyncDone = true;
+
+    if (localChangedDuringSync) {
+      localChangedDuringSync = false;
+      scheduleRemoteSave();
+      return;
+    }
+
+    const localTime = state.updatedAt || '';
+    const remoteTime = (remote && remote.updatedAt) || '';
+
+    // Локальная копия новее облака (например, KV ещё не успел обновиться) — отправляем её.
+    if (remote && localTime && localTime > remoteTime && state.plots.length > 0) {
+      scheduleRemoteSave();
+      return;
+    }
+
+    if (remote) {
+      applyStateData(remote);
+      if (state.plots.length === 0) ensureInitialData();
+      saveLocalOnly();
+      renderAllUI(true);
+      setSyncStatus('Данные загружены из облака', 'ok');
+    } else {
+      // Облако пустое или недоступно — пробуем отправить локальные данные.
+      if (state.plots.length === 0) ensureInitialData();
+      saveLocalOnly();
+      await pushRemoteState();
     }
   }
 
@@ -304,6 +434,22 @@
     const sel = $('scheme-plot-select');
     const plot = state.plots.find(p => p.id === sel.value) || getActivePlot();
     window.Scheme.renderScheme($('scheme-container'), plot);
+  }
+
+  function renderAllUI(focusActive) {
+    fillFormFromPlot(getActivePlot());
+    renderPlotsList();
+    renderResults(getActivePlot());
+    renderSummary();
+    renderSchemeSelect();
+    $('scheme-plot-select').value = state.activePlotId || '';
+    refreshMap();
+    if (focusActive) {
+      const active = getActivePlot();
+      if (active) window.MapView.focusPlot(active);
+      else window.MapView.focusAll(state.plots);
+    }
+    refreshScheme();
   }
 
   // ---------- Действия ----------
@@ -588,6 +734,15 @@
     });
     $('scheme-plot-select').addEventListener('change', refreshScheme);
 
+    // Дослать несохранённые изменения при закрытии/уходе со страницы
+    window.addEventListener('pagehide', () => {
+      if (remoteTimer) {
+        clearTimeout(remoteTimer);
+        remoteTimer = null;
+        pushRemoteState();
+      }
+    });
+
     // Автосохранение при изменении полей
     const inputs = [
       'plot-name','row-direction','p1lat','p1lng','p2lat','p2lng','p3lat','p3lng','p4lat','p4lng',
@@ -618,7 +773,7 @@
       }
     }
 
-    loadState();
+    loadLocalState();
     ensureInitialData();
 
     fillFormFromPlot(getActivePlot());
@@ -638,7 +793,7 @@
 
     refreshScheme();
     bindEvents();
-    saveState();
+    syncWithRemote();
 
     if (hasLeaflet) {
       showStatus('Готово. Можно выбрать точки на карте или ввести координаты вручную. Если карта не видна — переключите слой (кнопка слоёв справа сверху на карте).', 'ok');
