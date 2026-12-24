@@ -290,12 +290,16 @@
     remoteSaving = true;
     let ok = false;
     try {
-      const res = await fetch(API_URL, {
+      const payload = JSON.stringify(makeRemotePayload());
+      const options = {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(makeRemotePayload()),
-        keepalive: true
-      });
+        body: payload
+      };
+      // Браузер разрешает keepalive только для тел до 64 КБ, а рассчитанный участок
+      // с деревьями весит больше — иначе fetch падал бы с TypeError.
+      if (payload.length < 60000) options.keepalive = true;
+      const res = await fetch(API_URL, options);
       const data = await res.json().catch(() => null);
       if (res.status === 401) {
         remoteSaving = false;
