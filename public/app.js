@@ -390,7 +390,7 @@
       applyStateData(remote);
       if (state.plots.length === 0) ensureInitialData();
       saveLocalOnly();
-      renderAllUI(true);
+      renderAllUI(false);
       setSyncStatus('Данные загружены из облака', 'ok');
     } else {
       // Облако пустое или недоступно — пробуем отправить локальные данные.
@@ -436,10 +436,10 @@
     const demo = createPlot('Участок 1 (пример)');
     // Пример в РБ (условные координаты около Минского района)
     demo.coords = [
-      { lat: 53.92780, lng: 27.68820 },
-      { lat: 53.92780, lng: 27.69100 },
-      { lat: 53.92610, lng: 27.69100 },
-      { lat: 53.92610, lng: 27.68820 }
+      { lat: 53.69020, lng: 23.83010 },
+      { lat: 53.69020, lng: 23.83410 },
+      { lat: 53.68820, lng: 23.83410 },
+      { lat: 53.68820, lng: 23.83010 }
     ];
     state.plots.push(demo);
     state.activePlotId = demo.id;
@@ -1079,10 +1079,7 @@
 
     if (hasLeaflet) {
       refreshMap();
-      const active = getActivePlot();
-      if (active && active.coords && active.coords.some(c => isFiniteNum(c.lat))) {
-        window.MapView.focusPlot(active);
-      }
+      // При открытии страницы карта остаётся в обзоре Гродненской области
     }
 
     refreshScheme();

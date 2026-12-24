@@ -13,7 +13,8 @@
   let onMapClick = null;
 
   function initMap() {
-    map = L.map('map', { zoomControl: true }).setView([53.9, 27.5667], 7); // Беларусь
+    // По умолчанию открываем обзор Гродненской области
+    map = L.map('map', { zoomControl: true }).setView([53.5, 24.85], 8);
 
     const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
